@@ -6,6 +6,8 @@
 //! `roadmap/triage-implementation-plan.md`; this root currently establishes the
 //! crate and its 100% coverage gate.
 
+pub mod model;
+
 /// The package version string, surfaced by the binary's `--version`/`--help`
 /// output (wired in the final step). Defined here so the library — not the
 /// coverage-excluded `main.rs` — owns it.
