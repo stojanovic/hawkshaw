@@ -497,3 +497,21 @@ index in the decided state and exits cleanly; `README.md` keymap matches
 🔍 Considerations for next steps:
 - Step 9 (undo): record an undo entry on each verdict and reverse the git effect on `u`. Note discards are destructive — undo of a discard is likely out of scope (single-level, stage/skip first).
 - The `VerdictApply` trait may need an `unstage`/reverse method for undo of staging.
+
+---
+**Progress Update — Step 9** (2026-06-07)
+
+✅ Completed
+- `src/model.rs`: added pure `UndoEntry` + `UndoEffect`; `App` gained `undo_stack`.
+- `src/git/apply.rs` + trait: `unstage_hunk` — modified→reverse-apply to index, untracked→`remove_path`, deleted→`reset_default` to HEAD. 3 new integration tests assert the index round-trips.
+- `src/undo.rs`: `record_stage`/`record_skip`/`undo_last` — full stack, reverses git effect for stages, resets verdict for skips, returns the cursor to the restored hunk. 6 unit tests (incl. stack order + error propagation).
+- `src/event.rs`: `y`/`n` record undo (guarded on a focused hunk); `u` calls `undo_last`. `stage_current`/`set_current` switched to direct indexing now that the arms guard existence.
+
+📝 Important notes / decisions:
+- **Full undo stack shipped** (not just single-level) — reversing a stage proved tractable via `unstage_hunk`, so the open question resolves to "stack".
+- **Discards are not recorded** (destructive + confirmed). `u` after a discard reverses the previous stage/skip. Documented behavior.
+- `Y`/`N` bulk verdicts are not recorded for undo in v1 (they are "clear the file" power moves).
+- Recurring test-double coverage note: doubles implementing the 4-method `VerdictApply` need their unused methods exercised directly to keep functions at 100%.
+
+🔍 Considerations for next steps:
+- Step 10 replaces `unified_line` with side-by-side rendering (dual gutters, soft-wrap) reusing the `visible_lines` virtualization scaffold; Modified-row spans are ready for Step 11's intra-line emphasis.

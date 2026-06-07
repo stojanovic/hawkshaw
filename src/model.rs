@@ -252,9 +252,28 @@ pub struct VerdictCounts {
     pub discarded: usize,
 }
 
-/// The whole application state. Fields are added by later steps (an undo stack,
-/// a syntax cache); the fields present here are the navigation contract the
-/// render and event layers depend on.
+/// How a recorded verdict is reversed by undo.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UndoEffect {
+    /// A stage happened; reverse it in git (status-dependent) on undo.
+    Unstage,
+    /// A skip happened; only the verdict needs resetting, no git effect.
+    ResetVerdictOnly,
+}
+
+/// One reversible verdict: enough to restore the hunk's prior verdict and undo
+/// its git effect (pseudocode §5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UndoEntry {
+    pub file_idx: usize,
+    pub hunk_idx: usize,
+    pub prev_verdict: Verdict,
+    pub effect: UndoEffect,
+}
+
+/// The whole application state. The syntax cache is added by a later step; the
+/// fields present here are the navigation/undo contract the render and event
+/// layers depend on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct App {
     pub files: Vec<FileEntry>,
@@ -265,6 +284,8 @@ pub struct App {
     /// Top visible flattened-row within the current file.
     pub scroll: usize,
     pub mode: Mode,
+    /// Reversible verdict history (most recent last).
+    pub undo_stack: Vec<UndoEntry>,
 }
 
 impl App {
@@ -278,6 +299,7 @@ impl App {
             cur_hunk: 0,
             scroll: 0,
             mode: Mode::Review,
+            undo_stack: Vec::new(),
         }
     }
 
@@ -647,6 +669,7 @@ mod tests {
         assert_ne!(app.mode, Mode::Help);
         assert_ne!(Mode::Confirm(PendingAction::DiscardHunk), Mode::Confirm(PendingAction::DiscardFile));
         assert_ne!(PendingAction::QuitWithPending(1), PendingAction::QuitWithPending(2));
+        assert_ne!(UndoEffect::Unstage, UndoEffect::ResetVerdictOnly);
 
         // Debug formatting touches every Debug impl.
         for s in [
@@ -657,6 +680,16 @@ mod tests {
             format!("{:?}", PendingAction::QuitWithPending(3)),
             format!("{:?}", Mode::Review),
             format!("{:?}", VerdictCounts::default()),
+            format!("{:?}", UndoEffect::Unstage),
+            format!(
+                "{:?}",
+                UndoEntry {
+                    file_idx: 0,
+                    hunk_idx: 0,
+                    prev_verdict: Verdict::Pending,
+                    effect: UndoEffect::ResetVerdictOnly,
+                }
+            ),
             format!("{:?}", app.current_hunk().unwrap()),
             format!("{:?}", app.flattened_first_flatrow()),
             format!("{:?}", app),

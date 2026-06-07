@@ -60,15 +60,24 @@ pub fn dispatch<A: VerdictApply>(
             app.goto_file(prev);
         }
 
-        // --- hunk-level verdicts ---
+        // --- hunk-level verdicts (only when a hunk is focused) ---
         KeyCode::Char('y') => {
-            stage_current(app, apply)?;
-            app.advance();
+            if let Some(prev) = current_verdict(app) {
+                stage_current(app, apply)?;
+                crate::undo::record_stage(app, prev);
+                app.advance();
+            }
         }
         KeyCode::Char('n') => {
-            set_current(app, Verdict::Skipped);
-            app.advance();
+            if let Some(prev) = current_verdict(app) {
+                set_current(app, Verdict::Skipped);
+                crate::undo::record_skip(app, prev);
+                app.advance();
+            }
         }
+
+        // --- undo ---
+        KeyCode::Char('u') => crate::undo::undo_last(app, apply)?,
 
         // --- whole-file verdicts ---
         KeyCode::Char('Y') => {
@@ -90,25 +99,24 @@ pub fn dispatch<A: VerdictApply>(
     Ok(Outcome::Continue)
 }
 
-/// Stage the current hunk, then mark it staged. No-op on an empty app.
+/// The current hunk's verdict, or `None` if no hunk is focused.
+fn current_verdict(app: &App) -> Option<Verdict> {
+    app.current_hunk().map(|h| h.verdict)
+}
+
+/// Stage the current hunk, then mark it staged. Callers guarantee a hunk is
+/// focused (the `y` arm guards on [`current_verdict`]).
 fn stage_current<A: VerdictApply>(app: &mut App, apply: &A) -> Result<()> {
     let (fi, hi) = (app.cur_file, app.cur_hunk);
-    let Some(file) = app.files.get(fi) else {
-        return Ok(());
-    };
-    let Some(hunk) = file.hunks.get(hi) else {
-        return Ok(());
-    };
-    apply.stage_hunk(file, hunk)?;
+    apply.stage_hunk(&app.files[fi], &app.files[fi].hunks[hi])?;
     app.files[fi].hunks[hi].verdict = Verdict::Staged;
     Ok(())
 }
 
-/// Set the current hunk's verdict (no git effect). No-op on an empty app.
+/// Set the current hunk's verdict (no git effect). Callers guarantee a hunk.
 fn set_current(app: &mut App, verdict: Verdict) {
-    if let Some(hunk) = app.current_hunk_mut() {
-        hunk.verdict = verdict;
-    }
+    let (fi, hi) = (app.cur_file, app.cur_hunk);
+    app.files[fi].hunks[hi].verdict = verdict;
 }
 
 /// Stage every still-pending hunk in the current file.
@@ -157,6 +165,7 @@ mod tests {
     /// Records verdict calls; can be made to fail to test error propagation.
     struct FakeApply {
         staged: RefCell<usize>,
+        unstaged: RefCell<usize>,
         discarded_hunks: RefCell<usize>,
         discarded_files: RefCell<usize>,
         fail: bool,
@@ -166,6 +175,7 @@ mod tests {
         fn new() -> Self {
             Self {
                 staged: RefCell::new(0),
+                unstaged: RefCell::new(0),
                 discarded_hunks: RefCell::new(0),
                 discarded_files: RefCell::new(0),
                 fail: false,
@@ -196,6 +206,10 @@ mod tests {
         }
         fn discard_file(&self, _f: &FileEntry) -> Result<()> {
             *self.discarded_files.borrow_mut() += 1;
+            Ok(())
+        }
+        fn unstage_hunk(&self, _f: &FileEntry, _h: &Hunk) -> Result<()> {
+            *self.unstaged.borrow_mut() += 1;
             Ok(())
         }
     }
@@ -341,6 +355,18 @@ mod tests {
         dispatch(&mut app, &apply, key('N'), 20).unwrap();
         assert!(app.files[0].hunks.iter().all(|h| h.verdict == Verdict::Skipped));
         assert_eq!(app.cur_file, 1);
+    }
+
+    #[test]
+    fn undo_key_reverses_the_last_stage() {
+        let mut app = app_two_files();
+        let apply = FakeApply::new();
+        dispatch(&mut app, &apply, key('y'), 20).unwrap(); // stage hunk 0
+        assert_eq!(app.files[0].hunks[0].verdict, Verdict::Staged);
+        dispatch(&mut app, &apply, key('u'), 20).unwrap(); // undo it
+        assert_eq!(*apply.unstaged.borrow(), 1);
+        assert_eq!(app.files[0].hunks[0].verdict, Verdict::Pending);
+        assert_eq!(app.cur_hunk, 0);
     }
 
     #[test]

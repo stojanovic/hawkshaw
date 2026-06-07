@@ -13,6 +13,7 @@ pub mod git;
 pub mod model;
 pub mod render;
 pub mod terminal;
+pub mod undo;
 
 /// The package version string, surfaced by the binary's `--version`/`--help`
 /// output (wired in the final step). Defined here so the library — not the

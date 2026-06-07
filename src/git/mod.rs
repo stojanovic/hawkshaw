@@ -45,6 +45,8 @@ pub trait VerdictApply {
     fn discard_hunk(&self, file: &FileEntry, hunk: &Hunk) -> Result<()>;
     /// Discard the whole `file`: delete it (untracked) or restore it to HEAD.
     fn discard_file(&self, file: &FileEntry) -> Result<()>;
+    /// Reverse a previous `stage_hunk` in the index (for undo).
+    fn unstage_hunk(&self, file: &FileEntry, hunk: &Hunk) -> Result<()>;
 }
 
 impl VerdictApply for Repo {
@@ -56,5 +58,8 @@ impl VerdictApply for Repo {
     }
     fn discard_file(&self, file: &FileEntry) -> Result<()> {
         apply::discard_file(&self.inner, file)
+    }
+    fn unstage_hunk(&self, file: &FileEntry, hunk: &Hunk) -> Result<()> {
+        apply::unstage_hunk(&self.inner, file, hunk)
     }
 }

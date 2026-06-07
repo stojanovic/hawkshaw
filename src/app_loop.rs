@@ -96,6 +96,9 @@ mod tests {
         fn discard_file(&self, _f: &FileEntry) -> Result<()> {
             Ok(())
         }
+        fn unstage_hunk(&self, _f: &FileEntry, _h: &Hunk) -> Result<()> {
+            Ok(())
+        }
     }
 
     #[test]
@@ -106,6 +109,7 @@ mod tests {
         NoopApply.stage_hunk(&f, &h).unwrap();
         NoopApply.discard_hunk(&f, &h).unwrap();
         NoopApply.discard_file(&f).unwrap();
+        NoopApply.unstage_hunk(&f, &h).unwrap();
     }
 
     fn press(c: char) -> Event {

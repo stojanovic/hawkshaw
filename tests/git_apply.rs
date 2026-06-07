@@ -175,6 +175,56 @@ fn stage_deleted_stages_the_deletion() {
 }
 
 #[test]
+fn unstage_modified_hunk_reverses_the_index() {
+    let s = modified_repo();
+    let repo = Repo::open(s.path()).unwrap();
+    let file = repo.snapshot().unwrap().into_iter().next().unwrap();
+    repo.stage_hunk(&file, &file.hunks[0]).unwrap();
+    assert_eq!(s.index_content("f.txt").unwrap(), ONLY_FIRST);
+
+    // Undo the stage: index returns to the committed base, worktree untouched.
+    repo.unstage_hunk(&file, &file.hunks[0]).unwrap();
+    assert_eq!(s.index_content("f.txt").unwrap(), BASE);
+    assert_eq!(s.worktree("f.txt").unwrap(), EDITED);
+}
+
+#[test]
+fn unstage_untracked_untracks_the_file() {
+    let s = Scratch::new();
+    s.write("seed.txt", "seed\n");
+    s.commit_all("init");
+    s.write("new.txt", "hi\n");
+    let repo = Repo::open(s.path()).unwrap();
+    let file = repo
+        .snapshot()
+        .unwrap()
+        .into_iter()
+        .find(|f| f.path.to_str() == Some("new.txt"))
+        .unwrap();
+    repo.stage_hunk(&file, &file.hunks[0]).unwrap();
+    assert!(s.index_has("new.txt"));
+
+    repo.unstage_hunk(&file, &file.hunks[0]).unwrap();
+    assert!(!s.index_has("new.txt"));
+}
+
+#[test]
+fn unstage_deleted_restores_the_index_entry() {
+    let s = Scratch::new();
+    s.write("gone.txt", "bye\n");
+    s.commit_all("init");
+    s.remove("gone.txt");
+    let repo = Repo::open(s.path()).unwrap();
+    let file = repo.snapshot().unwrap().into_iter().next().unwrap();
+    repo.stage_hunk(&file, &file.hunks[0]).unwrap();
+    assert!(!s.index_has("gone.txt"));
+
+    // Undo the staged deletion: the index entry comes back from HEAD.
+    repo.unstage_hunk(&file, &file.hunks[0]).unwrap();
+    assert_eq!(s.index_content("gone.txt").unwrap(), "bye\n");
+}
+
+#[test]
 fn discard_deleted_restores_the_file() {
     let s = Scratch::new();
     s.write("gone.txt", "bye\n");

@@ -54,6 +54,29 @@ pub fn discard_file(repo: &Repository, file: &FileEntry) -> Result<()> {
     }
 }
 
+/// Reverse a previous [`stage_hunk`] in the index (for undo). The working tree
+/// is not touched.
+pub fn unstage_hunk(repo: &Repository, file: &FileEntry, hunk: &Hunk) -> Result<()> {
+    let path = path_str(&file.path)?;
+    match file.status {
+        // Whole untracked file was tracked → untrack it again.
+        FileStatus::Untracked => remove_path(repo, path),
+        // Staged deletion → restore the index entry from HEAD.
+        FileStatus::Deleted => reset_index_to_head(repo, path),
+        // Reverse-apply this hunk to the index.
+        FileStatus::Modified => {
+            let patch = reverse_patch(path, &hunk.raw_patch);
+            apply(repo, &patch, ApplyLocation::Index)
+        }
+    }
+}
+
+fn reset_index_to_head(repo: &Repository, path: &str) -> Result<()> {
+    let head = repo.head()?.peel_to_commit()?;
+    repo.reset_default(Some(head.as_object()), [path])?;
+    Ok(())
+}
+
 fn path_str(path: &Path) -> Result<&str> {
     path.to_str().context("path is not valid UTF-8")
 }
