@@ -546,3 +546,21 @@ index in the decided state and exits cleanly; `README.md` keymap matches
 
 🔍 Considerations for next steps:
 - Step 12 adds overlays (confirm/help/quit-with-pending) + the exit summary, wiring `dd`/`DD` and `?` in dispatch and the `Mode`/`PendingAction` already in the model.
+
+---
+**Progress Update — Step 12** (2026-06-07)
+
+✅ Completed
+- `src/render/overlay.rs`: centred `draw_help` (keymap) and `draw_confirm` (prompt) overlays with `Clear` backing; `confirm_prompt` covers discard-hunk, discard-file (untracked = "Delete…" warning), and quit-with-pending. 100% all metrics.
+- `src/event.rs`: dispatch routes by `Mode` — `handle_confirm` (y confirms / else cancels), `handle_help` (?/q/Esc closes). `dd`/`DD` two-key chord via `app.armed`, `?` opens help, `q` → `try_quit` (Confirm(QuitWithPending) when hunks remain). `discard_current_hunk`/`discard_current_file` mark Discarded.
+- `src/model.rs`: `App.armed` for the chord.
+- `src/render/mod.rs`: draws the active overlay over the body.
+- `src/app_loop.rs`: `summary_line` ("N staged · N skipped · N discarded"); `main` prints it after restoring the terminal.
+
+📝 Important notes / decisions:
+- `dd`/`DD` are a real two-key chord (vim-style) via `app.armed`, then a confirm prompt — any non-`d` key cancels the chord; any non-`y` key cancels the confirm.
+- Discards are NOT recorded for undo (consistent with Step 9).
+- Help dismiss keys: `?`, `q`, `Esc` (q in help closes help without quitting).
+
+🔍 Considerations for next steps:
+- Step 13: palette module, README + `--help`, an end-to-end scripted-session integration test, and removing the Step-1 `version()` placeholder if now unused (it will be used by `--help`).

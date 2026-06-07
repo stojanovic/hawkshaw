@@ -3,6 +3,7 @@
 
 mod body;
 mod highlight;
+mod overlay;
 mod side;
 
 pub use highlight::Highlighter;
@@ -12,9 +13,9 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::widgets::Paragraph;
 use ratatui::Frame;
 
-use crate::model::{App, FileStatus};
+use crate::model::{App, FileStatus, Mode};
 
-/// Draw a full frame: a one-line header, the body, and a one-line footer.
+/// Draw a full frame: header, body, footer, and any active modal overlay.
 pub fn render(frame: &mut Frame, app: &App, highlighter: &Highlighter) {
     let chunks = Layout::vertical([
         Constraint::Length(1),
@@ -25,6 +26,15 @@ pub fn render(frame: &mut Frame, app: &App, highlighter: &Highlighter) {
     draw_header(frame, chunks[0], app);
     body::draw_body(frame, chunks[1], app, highlighter);
     draw_footer(frame, chunks[2], app);
+
+    match app.mode {
+        Mode::Help => overlay::draw_help(frame),
+        Mode::Confirm(action) => {
+            let status = app.current_file().map_or(FileStatus::Modified, |f| f.status);
+            overlay::draw_confirm(frame, action, status);
+        }
+        Mode::Review => {}
+    }
 }
 
 fn draw_header(frame: &mut Frame, area: Rect, app: &App) {
@@ -66,7 +76,7 @@ fn status_label(status: FileStatus) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{DiffRow, FileEntry, Hunk};
+    use crate::model::{DiffRow, FileEntry, Hunk, Mode, PendingAction};
     use ratatui::backend::TestBackend;
     use ratatui::Terminal;
 
@@ -107,6 +117,27 @@ mod tests {
     fn empty_app_shows_clean_tree_header() {
         let text = buffer_text(&App::new(vec![]), 60, 4);
         assert!(text.contains("working tree clean"));
+    }
+
+    #[test]
+    fn help_mode_draws_the_help_overlay() {
+        let mut app = modified_app();
+        app.mode = Mode::Help;
+        assert!(buffer_text(&app, 80, 24).contains("help"));
+    }
+
+    #[test]
+    fn confirm_mode_draws_the_prompt() {
+        let mut app = modified_app();
+        app.mode = Mode::Confirm(PendingAction::DiscardHunk);
+        assert!(buffer_text(&app, 80, 24).contains("Discard this hunk?"));
+    }
+
+    #[test]
+    fn confirm_mode_with_no_file_uses_a_default_status() {
+        let mut app = App::new(vec![]);
+        app.mode = Mode::Confirm(PendingAction::QuitWithPending(2));
+        assert!(buffer_text(&app, 80, 24).contains("undecided"));
     }
 
     #[test]

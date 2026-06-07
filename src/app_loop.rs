@@ -56,11 +56,20 @@ pub fn run<B: Backend, E: EventSource, A: VerdictApply>(
     Ok(())
 }
 
+/// One-line session summary for the shell, printed on exit (pseudocode §2).
+pub fn summary_line(app: &App) -> String {
+    let counts = app.verdict_counts();
+    format!(
+        "{} staged · {} skipped · {} discarded",
+        counts.staged, counts.skipped, counts.discarded
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::git::VerdictApply;
-    use crate::model::{FileEntry, Hunk};
+    use crate::model::{FileEntry, FileStatus, Hunk, Verdict};
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
     use ratatui::backend::TestBackend;
     use std::collections::VecDeque;
@@ -105,13 +114,26 @@ mod tests {
 
     #[test]
     fn noop_apply_is_inert() {
-        use crate::model::FileStatus;
         let f = FileEntry::new("x.txt", FileStatus::Modified, vec![]);
         let h = Hunk::new(1, 1, vec![], "p");
         NoopApply.stage_hunk(&f, &h).unwrap();
         NoopApply.discard_hunk(&f, &h).unwrap();
         NoopApply.discard_file(&f).unwrap();
         NoopApply.unstage_hunk(&f, &h).unwrap();
+    }
+
+    #[test]
+    fn summary_line_counts_each_verdict() {
+        let mut hunks = vec![
+            Hunk::new(1, 1, vec![], "a"),
+            Hunk::new(2, 2, vec![], "b"),
+            Hunk::new(3, 3, vec![], "c"),
+        ];
+        hunks[0].verdict = Verdict::Staged;
+        hunks[1].verdict = Verdict::Skipped;
+        hunks[2].verdict = Verdict::Discarded;
+        let app = App::new(vec![FileEntry::new("f.txt", FileStatus::Modified, hunks)]);
+        assert_eq!(summary_line(&app), "1 staged · 1 skipped · 1 discarded");
     }
 
     fn press(c: char) -> Event {

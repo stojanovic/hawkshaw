@@ -15,7 +15,7 @@ use crossterm::terminal::{
 use ratatui::backend::CrosstermBackend;
 use ratatui::Terminal;
 
-use triage::app_loop::{run, EventSource};
+use triage::app_loop::{run, summary_line, EventSource};
 use triage::git::Repo;
 use triage::model::App;
 use triage::terminal::{TerminalControl, TerminalGuard};
@@ -59,8 +59,9 @@ fn main() -> anyhow::Result<()> {
 
     let result = run(&mut terminal, &mut events, &mut app, &repo);
 
-    // Restore the terminal before reporting any error from the loop.
+    // Restore the terminal before reporting any error or the summary.
     guard.leave()?;
     result?;
+    println!("{}", summary_line(&app));
     Ok(())
 }

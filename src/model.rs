@@ -286,6 +286,8 @@ pub struct App {
     pub mode: Mode,
     /// Reversible verdict history (most recent last).
     pub undo_stack: Vec<UndoEntry>,
+    /// First key of a pending two-key chord (`d`/`D` for `dd`/`DD`).
+    pub armed: Option<char>,
 }
 
 impl App {
@@ -300,6 +302,7 @@ impl App {
             scroll: 0,
             mode: Mode::Review,
             undo_stack: Vec::new(),
+            armed: None,
         }
     }
 

@@ -1,15 +1,15 @@
-//! Key dispatch: navigation and hunk/file verdicts (pseudocode §5).
+//! Key dispatch: navigation, verdicts, destructive confirms, help and quit
+//! (pseudocode §5).
 //!
 //! Dispatch mutates [`App`] state and, for verdicts, calls the injected
-//! [`VerdictApply`] (the git layer in production, a fake in tests). Destructive
-//! actions (`dd`/`DD`), undo, help and quit-with-pending are layered in by
-//! later steps; here they fall through as no-ops.
+//! [`VerdictApply`] (the git layer in production, a fake in tests). When a modal
+//! mode is active, every key is routed to that mode's handler first.
 
 use anyhow::Result;
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
 use crate::git::VerdictApply;
-use crate::model::{App, Verdict};
+use crate::model::{App, Mode, PendingAction, Verdict};
 
 /// What a key press means for the event loop.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -28,6 +28,26 @@ pub fn dispatch<A: VerdictApply>(
     if key.kind == KeyEventKind::Release {
         return Ok(Outcome::Continue);
     }
+    match app.mode {
+        Mode::Confirm(action) => return handle_confirm(app, apply, action, key),
+        Mode::Help => {
+            handle_help(app, key);
+            return Ok(Outcome::Continue);
+        }
+        Mode::Review => {}
+    }
+    review(app, apply, key, body_height)
+}
+
+/// Dispatch in the normal review mode.
+fn review<A: VerdictApply>(
+    app: &mut App,
+    apply: &A,
+    key: KeyEvent,
+    body_height: usize,
+) -> Result<Outcome> {
+    // Any key consumes a pending chord; only `d`/`D` re-arm it below.
+    let armed = app.armed.take();
     let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
     let half = (body_height / 2).max(1);
 
@@ -89,14 +109,108 @@ pub fn dispatch<A: VerdictApply>(
             advance_file(app);
         }
 
-        KeyCode::Char('q') => return Ok(Outcome::Quit),
+        // --- destructive (two-key chord → confirm) ---
+        KeyCode::Char('d') => {
+            if armed == Some('d') {
+                arm_confirm(app, PendingAction::DiscardHunk);
+            } else {
+                app.armed = Some('d');
+            }
+        }
+        KeyCode::Char('D') => {
+            if armed == Some('D') {
+                arm_confirm(app, PendingAction::DiscardFile);
+            } else {
+                app.armed = Some('D');
+            }
+        }
 
-        // dd/DD, u (undo), ?, r — wired in later steps.
+        // --- misc ---
+        KeyCode::Char('?') => app.mode = Mode::Help,
+        KeyCode::Char('q') => return Ok(try_quit(app)),
+
         _ => {}
     }
 
     app.clamp_scroll(body_height);
     Ok(Outcome::Continue)
+}
+
+/// Enter confirm mode for a discard action, but only when there is something to
+/// act on (a focused hunk/file).
+fn arm_confirm(app: &mut App, action: PendingAction) {
+    if app.current_hunk().is_some() {
+        app.mode = Mode::Confirm(action);
+    }
+}
+
+/// `q`: quit immediately if nothing is undecided, else ask for confirmation.
+fn try_quit(app: &mut App) -> Outcome {
+    let pending = app.verdict_counts().pending;
+    if pending == 0 {
+        Outcome::Quit
+    } else {
+        app.mode = Mode::Confirm(PendingAction::QuitWithPending(pending));
+        Outcome::Continue
+    }
+}
+
+/// Handle a key while a confirm prompt is showing. `y` confirms; anything else
+/// cancels back to review.
+fn handle_confirm<A: VerdictApply>(
+    app: &mut App,
+    apply: &A,
+    action: PendingAction,
+    key: KeyEvent,
+) -> Result<Outcome> {
+    if !matches!(key.code, KeyCode::Char('y')) {
+        app.mode = Mode::Review;
+        return Ok(Outcome::Continue);
+    }
+    let outcome = match action {
+        PendingAction::DiscardHunk => {
+            discard_current_hunk(app, apply)?;
+            app.advance();
+            Outcome::Continue
+        }
+        PendingAction::DiscardFile => {
+            discard_current_file(app, apply)?;
+            advance_file(app);
+            Outcome::Continue
+        }
+        PendingAction::QuitWithPending(_) => Outcome::Quit,
+    };
+    app.mode = Mode::Review;
+    Ok(outcome)
+}
+
+/// Handle a key while the help overlay is showing.
+fn handle_help(app: &mut App, key: KeyEvent) {
+    if matches!(
+        key.code,
+        KeyCode::Char('?') | KeyCode::Char('q') | KeyCode::Esc
+    ) {
+        app.mode = Mode::Review;
+    }
+}
+
+/// Discard the current hunk in the working tree and mark it discarded. The
+/// confirm path guarantees a focused hunk.
+fn discard_current_hunk<A: VerdictApply>(app: &mut App, apply: &A) -> Result<()> {
+    let (fi, hi) = (app.cur_file, app.cur_hunk);
+    apply.discard_hunk(&app.files[fi], &app.files[fi].hunks[hi])?;
+    app.files[fi].hunks[hi].verdict = Verdict::Discarded;
+    Ok(())
+}
+
+/// Discard the whole current file and mark every hunk discarded.
+fn discard_current_file<A: VerdictApply>(app: &mut App, apply: &A) -> Result<()> {
+    let fi = app.cur_file;
+    apply.discard_file(&app.files[fi])?;
+    for hunk in &mut app.files[fi].hunks {
+        hunk.verdict = Verdict::Discarded;
+    }
+    Ok(())
 }
 
 /// The current hunk's verdict, or `None` if no hunk is focused.
@@ -370,9 +484,111 @@ mod tests {
     }
 
     #[test]
-    fn quit_key_returns_quit() {
+    fn quit_with_no_pending_returns_quit() {
         let mut app = app_two_files();
+        // Decide every hunk so nothing is pending.
+        for file in &mut app.files {
+            for hunk in &mut file.hunks {
+                hunk.verdict = Verdict::Skipped;
+            }
+        }
         assert_eq!(run_key(&mut app, key('q')), Outcome::Quit);
+    }
+
+    #[test]
+    fn quit_with_pending_asks_for_confirmation_then_quits() {
+        let mut app = app_two_files(); // 3 hunks pending
+        assert_eq!(run_key(&mut app, key('q')), Outcome::Continue);
+        assert_eq!(app.mode, Mode::Confirm(PendingAction::QuitWithPending(3)));
+        // Confirm with y → quit.
+        assert_eq!(run_key(&mut app, key('y')), Outcome::Quit);
+    }
+
+    #[test]
+    fn quit_confirmation_can_be_cancelled() {
+        let mut app = app_two_files();
+        run_key(&mut app, key('q'));
+        assert_eq!(run_key(&mut app, key('n')), Outcome::Continue);
+        assert_eq!(app.mode, Mode::Review);
+    }
+
+    #[test]
+    fn help_overlay_opens_and_closes() {
+        let mut app = app_two_files();
+        run_key(&mut app, key('?'));
+        assert_eq!(app.mode, Mode::Help);
+        // A non-dismiss key stays in help.
+        run_key(&mut app, key('j'));
+        assert_eq!(app.mode, Mode::Help);
+        // Esc closes it.
+        run_key(&mut app, code(KeyCode::Esc));
+        assert_eq!(app.mode, Mode::Review);
+        // q also closes help (without quitting).
+        run_key(&mut app, key('?'));
+        run_key(&mut app, key('q'));
+        assert_eq!(app.mode, Mode::Review);
+    }
+
+    #[test]
+    fn dd_chord_confirms_then_discards_the_hunk() {
+        let mut app = app_two_files();
+        let apply = FakeApply::new();
+        // First d arms; mode unchanged.
+        dispatch(&mut app, &apply, key('d'), 20).unwrap();
+        assert_eq!(app.armed, Some('d'));
+        assert_eq!(app.mode, Mode::Review);
+        // Second d → confirm.
+        dispatch(&mut app, &apply, key('d'), 20).unwrap();
+        assert_eq!(app.mode, Mode::Confirm(PendingAction::DiscardHunk));
+        // y → discard.
+        dispatch(&mut app, &apply, key('y'), 20).unwrap();
+        assert_eq!(*apply.discarded_hunks.borrow(), 1);
+        assert_eq!(app.files[0].hunks[0].verdict, Verdict::Discarded);
+        assert_eq!(app.mode, Mode::Review);
+    }
+
+    #[test]
+    fn a_lone_d_is_cancelled_by_another_key() {
+        let mut app = app_two_files();
+        run_key(&mut app, key('d'));
+        assert_eq!(app.armed, Some('d'));
+        run_key(&mut app, key('j')); // any other key cancels the chord
+        assert_eq!(app.armed, None);
+        assert_eq!(app.mode, Mode::Review);
+    }
+
+    #[test]
+    fn dd_chord_is_a_no_op_without_a_focused_hunk() {
+        let mut app = App::new(vec![]);
+        let apply = FakeApply::new();
+        dispatch(&mut app, &apply, key('d'), 20).unwrap();
+        dispatch(&mut app, &apply, key('d'), 20).unwrap();
+        assert_eq!(app.mode, Mode::Review); // never entered confirm
+    }
+
+    #[test]
+    fn capital_dd_chord_discards_the_whole_file() {
+        let mut app = app_two_files();
+        let apply = FakeApply::new();
+        dispatch(&mut app, &apply, key('D'), 20).unwrap();
+        assert_eq!(app.armed, Some('D'));
+        dispatch(&mut app, &apply, key('D'), 20).unwrap();
+        assert_eq!(app.mode, Mode::Confirm(PendingAction::DiscardFile));
+        dispatch(&mut app, &apply, key('y'), 20).unwrap();
+        assert_eq!(*apply.discarded_files.borrow(), 1);
+        assert!(app.files[0].hunks.iter().all(|h| h.verdict == Verdict::Discarded));
+        assert_eq!(app.cur_file, 1); // advanced to next file
+    }
+
+    #[test]
+    fn discard_confirmation_can_be_cancelled() {
+        let mut app = app_two_files();
+        let apply = FakeApply::new();
+        app.mode = Mode::Confirm(PendingAction::DiscardHunk);
+        dispatch(&mut app, &apply, key('n'), 20).unwrap();
+        assert_eq!(*apply.discarded_hunks.borrow(), 0);
+        assert_eq!(app.mode, Mode::Review);
+        assert_eq!(app.files[0].hunks[0].verdict, Verdict::Pending);
     }
 
     #[test]
