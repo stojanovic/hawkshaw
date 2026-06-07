@@ -461,3 +461,20 @@ index in the decided state and exits cleanly; `README.md` keymap matches
 
 🔍 Considerations for next steps:
 - Step 7 (render POC) consumes `flattened_rows()` and must render only the visible window. Modified rows now carry spans for later intra-line emphasis (Step 11), but Step 7 only needs basic per-row rendering + virtualization proof.
+
+---
+**Progress Update — Step 7** (2026-06-07)
+
+✅ Completed
+- `src/render/body.rs`: `visible_lines(app, height)` returns at most `height` styled lines → virtualization proven (20 lines built over a 10k-row file). Per-row unified rendering (`unified_line`): cursor bar on the current hunk, line-number gutter, +/-/~ marker, kind tint.
+- `src/render/mod.rs`: `render` = header (path/status/file i·N/hunk j·M) + body + footer (hotkey hints). `status_label` for all 3 statuses.
+- Wired `render` into `app_loop` (replaced the placeholder; removed it). Both render files 100% on all metrics.
+
+📝 Important notes / decisions:
+- Deviation: `app_loop.rs` modified here (placeholder → real `render`) — plan listed only `lib.rs`. Expected.
+- Footer hint line is ~90 cols; side-by-side review wants ≥120 cols anyway (spec). Tests that check the footer tail use a 120-wide backend.
+- `unified_line` is the throwaway single-column view; Step 10 replaces it with side-by-side using the same `visible_lines` virtualization scaffold.
+- `lineno = new_lineno.or(old_lineno).unwrap_or(0)` keeps the gutter branch-free (Removed rows have only the old number).
+
+🔍 Considerations for next steps:
+- Step 8 (event dispatch) replaces `handle_key` with full navigation + verdicts, and must thread a `Repo` through so `y/n/Y/N/dd/DD` can call the apply layer. `run`'s signature will gain a repo/verdict-sink parameter.

@@ -13,11 +13,10 @@ use std::io;
 
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind};
 use ratatui::backend::Backend;
-use ratatui::layout::Alignment;
-use ratatui::widgets::{Block, Borders, Paragraph};
-use ratatui::{Frame, Terminal};
+use ratatui::Terminal;
 
 use crate::model::App;
+use crate::render::render;
 
 /// Source of input events. Abstracted so tests can script a fixed sequence and
 /// inject I/O errors; the real implementation wraps `crossterm::event::read`.
@@ -39,7 +38,7 @@ pub fn run<B: Backend, E: EventSource>(
     app: &mut App,
 ) -> io::Result<()> {
     loop {
-        terminal.draw(|frame| draw_placeholder(frame, app))?;
+        terminal.draw(|frame| render(frame, app))?;
         match events.next_event()? {
             // Resize re-renders on the next iteration; nothing else to do.
             Event::Resize(_, _) => continue,
@@ -66,17 +65,6 @@ fn handle_key(_app: &mut App, key: KeyEvent) -> Outcome {
         KeyCode::Char('q') => Outcome::Quit,
         _ => Outcome::Continue,
     }
-}
-
-/// Placeholder frame: a bordered box naming the tool and the file count. The
-/// real virtualized diff renderer replaces this in the rendering step.
-fn draw_placeholder(frame: &mut Frame, app: &App) {
-    let area = frame.area();
-    let body = format!("{} file(s) to triage — press q to quit", app.files.len());
-    let widget = Paragraph::new(body)
-        .alignment(Alignment::Center)
-        .block(Block::default().borders(Borders::ALL).title("triage"));
-    frame.render_widget(widget, area);
 }
 
 #[cfg(test)]
@@ -125,11 +113,10 @@ mod tests {
             Ok(press('q')),
         ]);
         run(&mut term, &mut events, &mut app).unwrap();
-        // The placeholder was drawn at least once.
+        // A frame was drawn at least once (empty tree → clean-tree header).
         let buf = term.backend().buffer().clone();
         let text: String = buf.content().iter().map(|c| c.symbol()).collect();
         assert!(text.contains("triage"));
-        assert!(text.contains("0 file(s)"));
     }
 
     #[test]

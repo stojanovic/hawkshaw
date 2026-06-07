@@ -10,6 +10,7 @@ pub mod app_loop;
 pub mod diff;
 pub mod git;
 pub mod model;
+pub mod render;
 pub mod terminal;
 
 /// The package version string, surfaced by the binary's `--version`/`--help`
