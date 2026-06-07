@@ -44,7 +44,7 @@ jobs:
         # untestable glue (real terminal/stdout) and is the only file excluded.
         run: >
           cargo llvm-cov
-          --ignore-filename-regex 'src/main\.rs'
+          --ignore-filename-regex '(src/main\.rs|tests/)'
           --fail-under-lines 100
           --fail-under-functions 100
           --fail-under-regions 90

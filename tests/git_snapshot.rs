@@ -1,0 +1,170 @@
+//! Integration tests for the git snapshot layer, against real scratch repos.
+
+mod support;
+
+use support::{entry, paths_of, Scratch};
+use triage::git::Repo;
+use triage::model::{FileStatus, RowKind};
+
+#[test]
+fn clean_tree_yields_empty_snapshot() {
+    let s = Scratch::new();
+    s.write("a.txt", "one\ntwo\n");
+    s.commit_all("init");
+
+    let repo = Repo::open(s.path()).unwrap();
+    assert!(repo.snapshot().unwrap().is_empty());
+}
+
+#[test]
+fn classifies_modified_untracked_deleted_and_ignores_staged() {
+    let s = Scratch::new();
+    s.write("keep.txt", "a\nb\nc\n");
+    s.write("del.txt", "x\ny\n");
+    s.write("stay_staged.txt", "1\n");
+    s.commit_all("init");
+
+    // Unstaged modification.
+    s.write("keep.txt", "a\nB\nc\n");
+    // Working-tree deletion.
+    s.remove("del.txt");
+    // Untracked file.
+    s.write("new.txt", "hello\nworld\n");
+    // Fully-staged change (no further working-tree edit) → out of scope.
+    s.write("stay_staged.txt", "2\n");
+    s.stage("stay_staged.txt");
+
+    let repo = Repo::open(s.path()).unwrap();
+    let entries = repo.snapshot().unwrap();
+
+    let paths = paths_of(&entries);
+    assert!(paths.contains(&"keep.txt".to_string()));
+    assert!(paths.contains(&"del.txt".to_string()));
+    assert!(paths.contains(&"new.txt".to_string()));
+    assert!(
+        !paths.iter().any(|p| p.contains("stay_staged")),
+        "fully-staged files must be excluded, got {paths:?}"
+    );
+
+    assert_eq!(entry(&entries, "keep.txt").status, FileStatus::Modified);
+    assert_eq!(entry(&entries, "del.txt").status, FileStatus::Deleted);
+    assert_eq!(entry(&entries, "new.txt").status, FileStatus::Untracked);
+}
+
+#[test]
+fn modified_file_has_hunk_with_raw_patch_and_rows() {
+    let s = Scratch::new();
+    s.write("code.rs", "fn a() {}\nfn b() {}\nfn c() {}\n");
+    s.commit_all("init");
+    s.write("code.rs", "fn a() {}\nfn B() {}\nfn c() {}\n");
+
+    let repo = Repo::open(s.path()).unwrap();
+    let entries = repo.snapshot().unwrap();
+    let e = entry(&entries, "code.rs");
+
+    assert_eq!(e.hunks.len(), 1);
+    let h = &e.hunks[0];
+    // The raw patch is the unified-diff text for just this hunk.
+    assert!(h.raw_patch.starts_with("@@"));
+    assert!(h.raw_patch.contains("-fn b() {}"));
+    assert!(h.raw_patch.contains("+fn B() {}"));
+    // Rows include the removed and added lines.
+    let kinds: Vec<RowKind> = h.rows.iter().map(|r| r.kind).collect();
+    assert!(kinds.contains(&RowKind::Removed));
+    assert!(kinds.contains(&RowKind::Added));
+    assert!(kinds.contains(&RowKind::Context));
+}
+
+#[test]
+fn untracked_file_renders_as_all_additions() {
+    let s = Scratch::new();
+    s.write("seed.txt", "seed\n");
+    s.commit_all("init");
+    s.write("fresh.txt", "alpha\nbeta\ngamma\n");
+
+    let repo = Repo::open(s.path()).unwrap();
+    let entries = repo.snapshot().unwrap();
+    let e = entry(&entries, "fresh.txt");
+
+    assert_eq!(e.status, FileStatus::Untracked);
+    assert_eq!(e.hunks.len(), 1);
+    let rows = &e.hunks[0].rows;
+    assert_eq!(rows.len(), 3);
+    assert!(rows.iter().all(|r| r.kind == RowKind::Added));
+    assert_eq!(rows[0].new_text.as_deref(), Some("alpha"));
+    assert_eq!(rows[0].new_lineno, Some(1));
+    assert_eq!(rows[2].new_lineno, Some(3));
+    assert!(rows.iter().all(|r| r.old_text.is_none()));
+}
+
+#[test]
+fn empty_untracked_file_yields_a_hunk_with_no_rows() {
+    let s = Scratch::new();
+    s.write("seed.txt", "seed\n");
+    s.commit_all("init");
+    s.write("empty.txt", "");
+
+    let repo = Repo::open(s.path()).unwrap();
+    let entries = repo.snapshot().unwrap();
+    let e = entry(&entries, "empty.txt");
+    assert_eq!(e.status, FileStatus::Untracked);
+    assert_eq!(e.hunks.len(), 1);
+    assert!(e.hunks[0].rows.is_empty());
+}
+
+#[test]
+fn deleted_file_renders_as_all_removals() {
+    let s = Scratch::new();
+    s.write("gone.txt", "first\nsecond\n");
+    s.commit_all("init");
+    s.remove("gone.txt");
+
+    let repo = Repo::open(s.path()).unwrap();
+    let entries = repo.snapshot().unwrap();
+    let e = entry(&entries, "gone.txt");
+
+    assert_eq!(e.status, FileStatus::Deleted);
+    assert_eq!(e.hunks.len(), 1);
+    let rows = &e.hunks[0].rows;
+    assert_eq!(rows.len(), 2);
+    assert!(rows.iter().all(|r| r.kind == RowKind::Removed));
+    assert_eq!(rows[0].old_text.as_deref(), Some("first"));
+    assert!(rows.iter().all(|r| r.new_text.is_none()));
+}
+
+#[test]
+fn handles_files_without_trailing_newline() {
+    let s = Scratch::new();
+    s.write("nonl.txt", "alpha\nbeta"); // no trailing newline
+    s.commit_all("init");
+    s.write("nonl.txt", "alpha\nBETA"); // still no trailing newline
+
+    let repo = Repo::open(s.path()).unwrap();
+    let entries = repo.snapshot().unwrap();
+    let e = entry(&entries, "nonl.txt");
+    // The "\ No newline at end of file" marker is preserved in the raw patch.
+    assert!(e.hunks[0].raw_patch.contains("\\ No newline at end of file"));
+    assert!(e.hunks[0].rows.iter().any(|r| r.kind == RowKind::Added));
+}
+
+#[test]
+fn binary_file_change_produces_an_entry_without_text_hunks() {
+    let s = Scratch::new();
+    // A file with a NUL byte is treated as binary by git.
+    s.write("blob.bin", "\u{0}\u{1}\u{2}seed\n");
+    s.commit_all("init");
+    s.write("blob.bin", "\u{0}\u{1}\u{2}changed\n");
+
+    let repo = Repo::open(s.path()).unwrap();
+    let entries = repo.snapshot().unwrap();
+    let e = entry(&entries, "blob.bin");
+    assert_eq!(e.status, FileStatus::Modified);
+    // Binary diffs carry no textual hunks; we must not panic on them.
+    assert!(e.hunks.is_empty());
+}
+
+#[test]
+fn open_rejects_a_non_repo_directory() {
+    let dir = tempfile::tempdir().unwrap();
+    assert!(Repo::open(dir.path()).is_err());
+}

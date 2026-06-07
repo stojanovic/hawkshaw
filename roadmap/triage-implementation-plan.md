@@ -406,3 +406,23 @@ index in the decided state and exits cleanly; `README.md` keymap matches
 - Step 4 (git snapshot) is the first real-I/O logic that IS testable — against temp scratch repos. Build the `tests/support/scratch_repo.rs` fixture first (test-first), then `snapshot`.
 - `run` does not yet take a `repo`; the event step will thread git access through to dispatch.
 ---
+
+---
+**Progress Update — Step 4** (2026-06-07)
+
+✅ Completed
+- `src/git/mod.rs`: `Repo` facade (`open`, `snapshot`).
+- `src/git/snapshot.rs`: `snapshot` (status walk, scope rules) + `build_tracked` (modified/deleted via `git2::Patch`) + `build_untracked` (all-additions) + `parse_patch` (hunks + per-hunk `raw_patch`).
+- `tests/support/mod.rs`: `Scratch` scratch-repo fixture; `tests/git_snapshot.rs`: 9 integration tests (modified/untracked/deleted, staged excluded, no-newline, binary, empty file, non-repo). All green; src gate at lines 100% / functions 100% / regions 93% (≥90).
+
+📝 Important notes / decisions:
+- **Coverage-tooling lesson (reusable):** never-taken conditional branches in source show as uncovered *lines* under cargo-llvm-cov's summary even when lcov/HTML agree the code ran. Fix pattern: push edge-case handling into library combinators. Concretely, binary deltas make `Patch::from_diff` return `Some(patch)` with 0 hunks (confirmed by probe), so the `None` arm was dead — replaced `if let Some(..) = from_diff()?` with `(0..n).filter_map(|i| from_diff(i).transpose())`, eliminating the dead branch. **Going forward: prefer combinators over `if let`/`let-else` whose else-arm tests can't reach.**
+- **Earlier red herring:** suspected the generic closure passed to `Diff::print<F>` (two-binary monomorphization). Rewrote to the structured `git2::Patch` API anyway — clearer code, structured line access, and it removed the closure. Kept.
+- **Gate ignore-regex extended to `(src/main\.rs|tests/)`** so integration-test scaffolding under `tests/` doesn't count against the src coverage gate. `ci.yml` updated to match.
+- Untracked `raw_patch` is intentionally empty (staging uses `index.add_path`, not patch-apply) — the apply step relies on this.
+
+🔍 Considerations for next steps:
+- Step 5 (apply) is the highest-risk area. The `raw_patch` produced here must round-trip: stage to index, reverse-apply to worktree. Test all three statuses against scratch repos, asserting both index and worktree state.
+- Reuse `tests/support/Scratch`; may need helpers to read index/worktree state for assertions.
+- Watch the no-newline case in apply — `raw_patch` includes the "\ No newline" marker.
+---
