@@ -387,3 +387,22 @@ index in the decided state and exits cleanly; `README.md` keymap matches
 - Local gate command is now: `cargo llvm-cov --ignore-filename-regex 'src/main\.rs' --fail-under-lines 100 --fail-under-functions 100`.
 - Step 3 introduces the first hard-to-cover surface (terminal teardown). Plan: keep real crossterm calls behind a trait, exercise the loop with a fake backend + scripted events; if any unavoidable real-IO lines remain, extend the `--ignore-filename-regex` rather than weakening the gate.
 ---
+
+---
+**Progress Update — Step 3** (2026-06-07)
+
+✅ Completed
+- `src/terminal.rs`: generic `TerminalControl` trait + `TerminalGuard<C>` RAII guard. Restore-on-drop proven, incl. **leave-during-panic-unwind** via `catch_unwind`. 100% line/function coverage with a fake control recording the call sequence.
+- `src/app_loop.rs`: injectable `run<B: Backend, E: EventSource>` loop + `EventSource` trait + `Outcome`. Driven in tests by `TestBackend` + a scripted event queue (incl. injected I/O errors and the exhaustion path). Placeholder frame renderer (replaced by the render step).
+- `src/main.rs`: real crossterm glue (`CrosstermControl`, `CrosstermEvents`, terminal construction) — coverage-excluded.
+
+📝 Important notes / decisions:
+- **User directive applied — regions gate = ≥90% (not dropped).** CI now runs `--fail-under-lines 100 --fail-under-functions 100 --fail-under-regions 90`. Current TOTAL: lines 100%, functions 100%, regions 99.79%.
+- **User directive applied — TDD going forward.** Steps 4+ will be written test-first (red → green). This already paid off catching a missed function (the scripted source's exhaustion-fallback closure) that lines-only would have hidden behind functions<100%.
+- **Deviation from plan:** the real crossterm `TerminalControl`/`EventSource` impls live in `main.rs` (the excluded file), not `terminal.rs`. Rationale: stable Rust has no per-function `#[coverage(off)]`, so keeping real-TTY I/O in the single excluded file lets `terminal.rs`/`app_loop.rs` stay genuinely 100% rather than needing file-wide exclusion.
+- `app_loop.rs` will be modified again by the event step (real `dispatch` replaces `handle_key`) and the render step (real renderer replaces `draw_placeholder`).
+
+🔍 Considerations for next steps:
+- Step 4 (git snapshot) is the first real-I/O logic that IS testable — against temp scratch repos. Build the `tests/support/scratch_repo.rs` fixture first (test-first), then `snapshot`.
+- `run` does not yet take a `repo`; the event step will thread git access through to dispatch.
+---

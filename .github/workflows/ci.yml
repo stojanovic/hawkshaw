@@ -35,15 +35,16 @@ jobs:
       - name: Clippy
         run: cargo clippy --all-targets -- -D warnings
 
-      - name: Test + 100% coverage gate
+      - name: Test + coverage gate
         # 100% line + function coverage — the rigorous, standard meaning of
-        # "100% test coverage". Region coverage is reported but not gated: an
-        # exact-100% region bar fights compiler-generated regions (arithmetic
-        # overflow panic arms, derive internals, let-else divergence) that
-        # represent no real test gap. main.rs is thin, untestable glue (real
-        # terminal/stdout) and is the only file excluded entirely.
+        # "100% test coverage". Regions are gated at >=90%: an exact-100% region
+        # bar fights compiler-generated regions (arithmetic overflow panic arms,
+        # derive internals, let-else divergence) that represent no real test
+        # gap, so 90% is the floor for genuine branch coverage. main.rs is thin,
+        # untestable glue (real terminal/stdout) and is the only file excluded.
         run: >
           cargo llvm-cov
           --ignore-filename-regex 'src/main\.rs'
           --fail-under-lines 100
           --fail-under-functions 100
+          --fail-under-regions 90

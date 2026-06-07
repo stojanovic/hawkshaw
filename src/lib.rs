@@ -6,7 +6,9 @@
 //! `roadmap/triage-implementation-plan.md`; this root currently establishes the
 //! crate and its 100% coverage gate.
 
+pub mod app_loop;
 pub mod model;
+pub mod terminal;
 
 /// The package version string, surfaced by the binary's `--version`/`--help`
 /// output (wired in the final step). Defined here so the library — not the
