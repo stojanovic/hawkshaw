@@ -1,14 +1,16 @@
-//! Side-by-side row rendering: dual line-number gutters, old/new columns, and
-//! soft-wrap with blank-gutter continuation lines (pseudocode §4).
+//! Side-by-side row rendering: dual line-number gutters, old/new columns, soft
+//! wrap, syntax highlighting, and intra-line change emphasis (pseudocode §4).
 //!
 //! One [`FlatRow`] becomes one *or more* visual [`Line`]s (when a column wraps).
-//! The body's virtualization accounts for this by filling the viewport with
-//! wrapped lines rather than a fixed row count.
+//! Per character, the colour is the syntect highlight (on context rows) or the
+//! change tint (on added/removed/modified rows); characters inside a
+//! [`Span`](crate::model::Span) of a modified row are emphasised.
 
-use ratatui::style::{Color, Style};
+use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 
-use crate::model::{FlatRow, RowKind};
+use super::highlight::Highlighter;
+use crate::model::{FlatRow, RowKind, Span as ChangeSpan};
 
 /// Fixed horizontal overhead: cursor bar (1) + two 5-col gutters + " │ " (3).
 const OVERHEAD: usize = 1 + 5 + 3 + 5;
@@ -19,51 +21,127 @@ pub fn column_width(total_width: usize) -> usize {
 }
 
 /// Render one diff row as side-by-side visual lines.
-pub fn row_lines(fr: &FlatRow, col_width: usize, on_cursor_hunk: bool) -> Vec<Line<'static>> {
+pub fn row_lines(
+    fr: &FlatRow,
+    col_width: usize,
+    on_cursor_hunk: bool,
+    highlighter: &Highlighter,
+    ext: &str,
+) -> Vec<Line<'static>> {
     let row = fr.row;
+    // Old/new change tint, or `None` to use syntax colours (context rows).
     let (old_tint, new_tint) = match row.kind {
-        RowKind::Context => (dim(), dim()),
-        RowKind::Added => (dim(), Style::default().fg(Color::Green)),
-        RowKind::Removed => (Style::default().fg(Color::Red), dim()),
-        RowKind::Modified => (
-            Style::default().fg(Color::Red),
-            Style::default().fg(Color::Green),
-        ),
+        RowKind::Context => (None, None),
+        RowKind::Added => (None, Some(Color::Green)),
+        RowKind::Removed => (Some(Color::Red), None),
+        RowKind::Modified => (Some(Color::Red), Some(Color::Green)),
     };
-    let old_chunks = wrap(row.old_text.as_deref().unwrap_or(""), col_width);
-    let new_chunks = wrap(row.new_text.as_deref().unwrap_or(""), col_width);
 
-    let line_count = old_chunks.len().max(new_chunks.len());
+    let old_text = row.old_text.as_deref().unwrap_or("");
+    let new_text = row.new_text.as_deref().unwrap_or("");
+    let old_cells = cell_lines(old_text, old_tint, &row.old_spans, highlighter, ext, col_width);
+    let new_cells = cell_lines(new_text, new_tint, &row.new_spans, highlighter, ext, col_width);
+
+    let line_count = old_cells.len().max(new_cells.len());
+    let blank = blank_cell(col_width);
     let mut lines = Vec::with_capacity(line_count);
     for i in 0..line_count {
         let first = i == 0;
         let cursor = if on_cursor_hunk && first { "▌" } else { " " };
-        let old_gutter = if first {
-            gutter(row.old_lineno)
-        } else {
-            blank_gutter()
-        };
-        let new_gutter = if first {
-            gutter(row.new_lineno)
-        } else {
-            blank_gutter()
-        };
-        let old_cell = pad(old_chunks.get(i).map_or("", String::as_str), col_width);
-        let new_cell = pad(new_chunks.get(i).map_or("", String::as_str), col_width);
-        lines.push(Line::from(vec![
+        let old_gutter = if first { gutter(row.old_lineno) } else { blank_gutter() };
+        let new_gutter = if first { gutter(row.new_lineno) } else { blank_gutter() };
+
+        let mut spans = vec![
             Span::styled(cursor.to_string(), Style::default().fg(Color::Cyan)),
             Span::styled(old_gutter, gutter_style()),
-            Span::styled(old_cell, old_tint),
-            Span::styled(" │ ".to_string(), gutter_style()),
-            Span::styled(new_gutter, gutter_style()),
-            Span::styled(new_cell, new_tint),
-        ]));
+        ];
+        spans.extend(old_cells.get(i).cloned().unwrap_or_else(|| blank.clone()));
+        spans.push(Span::styled(" │ ".to_string(), gutter_style()));
+        spans.push(Span::styled(new_gutter, gutter_style()));
+        spans.extend(new_cells.get(i).cloned().unwrap_or_else(|| blank.clone()));
+        lines.push(Line::from(spans));
     }
     lines
 }
 
-fn dim() -> Style {
-    Style::default().fg(Color::Gray)
+/// Build the wrapped, styled spans for one text column.
+fn cell_lines(
+    text: &str,
+    tint: Option<Color>,
+    emphasis: &[ChangeSpan],
+    highlighter: &Highlighter,
+    ext: &str,
+    col_width: usize,
+) -> Vec<Vec<Span<'static>>> {
+    let chars: Vec<char> = text.chars().collect();
+    if chars.is_empty() {
+        return vec![blank_cell(col_width)];
+    }
+    // Per-character base colours come from syntax only when there is no tint.
+    let colors = match tint {
+        Some(_) => Vec::new(),
+        None => highlighter.char_colors(ext, text),
+    };
+    let styles: Vec<Style> = (0..chars.len())
+        .map(|i| char_style(i, tint, &colors, emphasis))
+        .collect();
+
+    let width = col_width.max(1);
+    let mut lines = Vec::new();
+    let mut start = 0;
+    while start < chars.len() {
+        let end = (start + width).min(chars.len());
+        lines.push(group_spans(&chars[start..end], &styles[start..end], col_width));
+        start = end;
+    }
+    lines
+}
+
+/// Group a chunk's characters into spans of equal style, padded to `col_width`.
+fn group_spans(chars: &[char], styles: &[Style], col_width: usize) -> Vec<Span<'static>> {
+    let mut spans = Vec::new();
+    let mut i = 0;
+    while i < chars.len() {
+        let style = styles[i];
+        let mut text = String::new();
+        while i < chars.len() && styles[i] == style {
+            text.push(chars[i]);
+            i += 1;
+        }
+        spans.push(Span::styled(text, style));
+    }
+    if chars.len() < col_width {
+        spans.push(Span::styled(
+            " ".repeat(col_width - chars.len()),
+            gutter_style(),
+        ));
+    }
+    spans
+}
+
+fn char_style(
+    i: usize,
+    tint: Option<Color>,
+    colors: &[Option<Color>],
+    emphasis: &[ChangeSpan],
+) -> Style {
+    let color = match tint {
+        Some(c) => c,
+        None => colors.get(i).copied().flatten().unwrap_or(Color::Gray),
+    };
+    let mut style = Style::default().fg(color);
+    if in_span(i, emphasis) {
+        style = style.add_modifier(Modifier::BOLD | Modifier::UNDERLINED);
+    }
+    style
+}
+
+fn in_span(i: usize, spans: &[ChangeSpan]) -> bool {
+    spans.iter().any(|s| i >= s.start && i < s.end)
+}
+
+fn blank_cell(col_width: usize) -> Vec<Span<'static>> {
+    vec![Span::styled(" ".repeat(col_width), gutter_style())]
 }
 
 fn gutter_style() -> Style {
@@ -82,45 +160,18 @@ fn blank_gutter() -> String {
     "     ".to_string()
 }
 
-/// Soft-wrap text into char-chunks of `width`. Empty text yields one empty
-/// chunk so the row still renders a (blank) line on that side.
-fn wrap(text: &str, width: usize) -> Vec<String> {
-    let chars: Vec<char> = text.chars().collect();
-    if chars.is_empty() {
-        return vec![String::new()];
-    }
-    chars
-        .chunks(width.max(1))
-        .map(|c| c.iter().collect())
-        .collect()
-}
-
-/// Right-pad `s` with spaces to exactly `width` columns (char count).
-fn pad(s: &str, width: usize) -> String {
-    let len = s.chars().count();
-    if len >= width {
-        s.to_string()
-    } else {
-        format!("{s}{}", " ".repeat(width - len))
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::model::{DiffRow, Hunk, Span as ModelSpan};
 
-    fn flat(row: DiffRow) -> (Hunk, ()) {
-        (Hunk::new(1, 1, vec![row], "p"), ())
-    }
-
     fn render(row: DiffRow, width: usize, cursor: bool) -> Vec<Line<'static>> {
-        let (hunk, _) = flat(row);
+        let hunk = Hunk::new(1, 1, vec![row], "p");
         let fr = FlatRow {
             hunk_idx: 0,
             row: &hunk.rows[0],
         };
-        row_lines(&fr, width, cursor)
+        row_lines(&fr, width, cursor, &Highlighter::new(), "rs")
     }
 
     fn text(line: &Line) -> String {
@@ -130,27 +181,26 @@ mod tests {
     #[test]
     fn column_width_splits_after_overhead_and_floors_at_one() {
         assert_eq!(column_width(120), (120 - OVERHEAD) / 2);
-        assert_eq!(column_width(0), 1); // tiny terminals still get a column
+        assert_eq!(column_width(0), 1);
     }
 
     #[test]
     fn context_row_shows_both_gutters_and_text() {
-        let lines = render(DiffRow::context(7, 9, "same text"), 40, false);
+        let lines = render(DiffRow::context(7, 9, "let x = 1;"), 60, false);
         assert_eq!(lines.len(), 1);
         let t = text(&lines[0]);
-        assert!(t.contains("   7 ")); // old gutter
-        assert!(t.contains("   9 ")); // new gutter
-        assert!(t.contains("same text"));
-        assert!(t.starts_with(' ')); // no cursor bar
+        assert!(t.contains("   7 "));
+        assert!(t.contains("   9 "));
+        assert!(t.contains("let x = 1;"));
+        assert!(t.starts_with(' '));
     }
 
     #[test]
     fn added_row_blanks_the_old_side() {
         let lines = render(DiffRow::added(3, "fresh"), 40, false);
         let t = text(&lines[0]);
-        assert!(t.contains("   3 ")); // new gutter present
+        assert!(t.contains("   3 "));
         assert!(t.contains("fresh"));
-        // No old line number rendered (old side blank gutter of 5 spaces).
     }
 
     #[test]
@@ -162,39 +212,58 @@ mod tests {
     }
 
     #[test]
-    fn modified_row_shows_both_old_and_new() {
-        let lines = render(
-            DiffRow::modified(2, 2, "old side", "new side", vec![ModelSpan::new(0, 3)], vec![]),
-            60,
-            false,
+    fn modified_row_emphasises_changed_spans() {
+        // Span (4..5) marks the changed char on each side → that span is BOLD.
+        let row = DiffRow::modified(
+            2,
+            2,
+            "val 1 end",
+            "val 2 end",
+            vec![ModelSpan::new(4, 5)],
+            vec![ModelSpan::new(4, 5)],
         );
+        let lines = render(row, 60, false);
         let t = text(&lines[0]);
-        assert!(t.contains("old side"));
-        assert!(t.contains("new side"));
+        assert!(t.contains("val 1 end"));
+        assert!(t.contains("val 2 end"));
+        // The emphasised character sits in its own span with a bold modifier.
+        let bold = lines[0]
+            .spans
+            .iter()
+            .any(|s| s.style.add_modifier.contains(Modifier::BOLD));
+        assert!(bold);
+    }
+
+    #[test]
+    fn asymmetric_wrapping_pads_the_shorter_column() {
+        let long = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        // New side wraps more than old → old side padded on continuation lines.
+        let lines = render(DiffRow::modified(1, 1, "x", long, vec![], vec![]), 24, false);
+        assert!(lines.len() >= 2);
+        // Old side wraps more than new → new side padded on continuation lines.
+        let lines2 = render(DiffRow::modified(1, 1, long, "y", vec![], vec![]), 24, false);
+        assert!(lines2.len() >= 2);
     }
 
     #[test]
     fn cursor_bar_only_on_first_wrapped_line() {
-        // A long line forces wrapping at a narrow column width.
         let long = "abcdefghijklmnopqrstuvwxyz0123456789";
         let lines = render(DiffRow::context(1, 1, long), 24, true);
-        assert!(lines.len() >= 2); // wrapped
-        assert!(text(&lines[0]).starts_with('▌')); // cursor on first line
-        assert!(text(&lines[1]).starts_with(' ')); // continuation, no cursor
-        // Continuation lines have blank gutters (no line number repeated).
+        assert!(lines.len() >= 2);
+        assert!(text(&lines[0]).starts_with('▌'));
+        assert!(text(&lines[1]).starts_with(' '));
         assert!(!text(&lines[1]).contains("   1 "));
     }
 
     #[test]
-    fn wrap_handles_empty_and_exact_width() {
-        assert_eq!(wrap("", 5), vec![String::new()]);
-        assert_eq!(wrap("abcdef", 3), vec!["abc".to_string(), "def".to_string()]);
-    }
-
-    #[test]
-    fn pad_extends_short_and_leaves_full() {
-        assert_eq!(pad("ab", 5), "ab   ");
-        assert_eq!(pad("abcde", 5), "abcde");
+    fn unknown_extension_falls_back_without_panicking() {
+        let hunk = Hunk::new(1, 1, vec![DiffRow::context(1, 1, "plain text")], "p");
+        let fr = FlatRow {
+            hunk_idx: 0,
+            row: &hunk.rows[0],
+        };
+        let lines = row_lines(&fr, 40, false, &Highlighter::new(), "");
+        assert!(text(&lines[0]).contains("plain text"));
     }
 
     #[test]

@@ -530,3 +530,19 @@ index in the decided state and exits cleanly; `README.md` keymap matches
 
 🔍 Considerations for next steps:
 - Step 11 layers syntect base highlighting under the kind tint and the intra-line span emphasis on top, with a lazy per-file cache. It will modify `side.rs` (apply highlight before tint/spans) and add `render/highlight.rs`.
+
+---
+**Progress Update — Step 11** (2026-06-07)
+
+✅ Completed
+- `src/render/highlight.rs`: `Highlighter` (syntect default-fancy, base16-ocean.dark theme) → `char_colors(ext, line)` gives a per-character fg colour; unknown ext / empty line fall back cleanly. 100% all metrics.
+- `src/render/side.rs`: per-character styling — syntect colours on context rows, change tint (red/green) on added/removed/modified, and **intra-line emphasis** (bold+underline) on a modified row's changed `Span`s. `cell_lines`/`group_spans`/`char_style` wrap + group styled spans. 100% all metrics.
+- Threaded `&Highlighter` through `render` → `draw_body` → `row_lines`; `run` builds it once per session. `main` unchanged (run owns it).
+
+📝 Important notes / decisions:
+- **Per-line stateless highlighting** (documented limitation): multi-line constructs (block comments/strings) may mis-highlight, but it keeps highlighting compatible with virtualization (no parsing from file top). The pseudocode's per-file `HighlightState` cache is unnecessary under this model.
+- Change indication uses fg tint (red/new green) rather than background; syntect colours apply only where there is no tint (context). Intra-line spans get BOLD+UNDERLINED.
+- Coverage gotcha (again): the two `unwrap_or_else(|| blank.clone())` closures (old/new column padding) only fire on asymmetric wrap — needed an explicit test.
+
+🔍 Considerations for next steps:
+- Step 12 adds overlays (confirm/help/quit-with-pending) + the exit summary, wiring `dd`/`DD` and `?` in dispatch and the `Mode`/`PendingAction` already in the model.

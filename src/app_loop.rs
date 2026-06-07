@@ -19,7 +19,7 @@ use ratatui::Terminal;
 use crate::event::{dispatch, Outcome};
 use crate::git::VerdictApply;
 use crate::model::App;
-use crate::render::render;
+use crate::render::{render, Highlighter};
 
 /// Source of input events. Abstracted so tests can script a fixed sequence and
 /// inject I/O errors; the real implementation wraps `crossterm::event::read`.
@@ -35,8 +35,10 @@ pub fn run<B: Backend, E: EventSource, A: VerdictApply>(
     app: &mut App,
     apply: &A,
 ) -> Result<()> {
+    // Syntax/theme sets are loaded once and reused for every frame.
+    let highlighter = Highlighter::new();
     loop {
-        terminal.draw(|frame| render(frame, app))?;
+        terminal.draw(|frame| render(frame, app, &highlighter))?;
         // Body height = total minus the one-line header and footer.
         let body_height = terminal.size()?.height.saturating_sub(2) as usize;
         match events.next_event()? {

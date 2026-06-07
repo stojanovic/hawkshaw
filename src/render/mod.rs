@@ -2,7 +2,10 @@
 //! (help / confirm) and the side-by-side body are layered in by later steps.
 
 mod body;
+mod highlight;
 mod side;
+
+pub use highlight::Highlighter;
 
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
@@ -12,7 +15,7 @@ use ratatui::Frame;
 use crate::model::{App, FileStatus};
 
 /// Draw a full frame: a one-line header, the body, and a one-line footer.
-pub fn render(frame: &mut Frame, app: &App) {
+pub fn render(frame: &mut Frame, app: &App, highlighter: &Highlighter) {
     let chunks = Layout::vertical([
         Constraint::Length(1),
         Constraint::Min(0),
@@ -20,7 +23,7 @@ pub fn render(frame: &mut Frame, app: &App) {
     ])
     .split(frame.area());
     draw_header(frame, chunks[0], app);
-    body::draw_body(frame, chunks[1], app);
+    body::draw_body(frame, chunks[1], app, highlighter);
     draw_footer(frame, chunks[2], app);
 }
 
@@ -68,8 +71,9 @@ mod tests {
     use ratatui::Terminal;
 
     fn buffer_text(app: &App, w: u16, h: u16) -> String {
+        let hl = Highlighter::new();
         let mut term = Terminal::new(TestBackend::new(w, h)).unwrap();
-        term.draw(|f| render(f, app)).unwrap();
+        term.draw(|f| render(f, app, &hl)).unwrap();
         term.backend()
             .buffer()
             .content()
