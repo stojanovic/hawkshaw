@@ -445,3 +445,19 @@ index in the decided state and exits cleanly; `README.md` keymap matches
 🔍 Considerations for next steps:
 - The undo step (Step 9) will need to reverse these effects: unstage a staged hunk, re-stage a discarded one, etc. Note discards are destructive — undo of a discard may be out of scope / single-level.
 - Step 6 (diff pairing) is next: enrich adjacent Removed+Added runs into Modified rows with intra-line spans; it modifies how rows are built (currently raw passthrough from `parse_patch`).
+
+---
+**Progress Update — Step 6** (2026-06-07)
+
+✅ Completed
+- `src/diff/pairing.rs` + `src/diff/mod.rs`: `pair_rows` aligns adjacent removed/added runs; similar pairs (ratio ≥ 0.5) collapse to `Modified` rows with coalesced intra-line char spans via `similar::TextDiff::from_chars`; dissimilar pairs and asymmetric tails stay separate.
+- Wired into `parse_patch` (`hunk.rows = pair_rows(hunk.rows)`); `raw_patch` left untouched so apply is unaffected.
+- 6 unit tests; **pairing.rs is 100% on lines/functions AND regions.** Updated the one snapshot test whose b()→B() line now pairs into Modified.
+
+📝 Important notes / decisions:
+- v1 pairing is **index-aligned** (pair k-th removed with k-th added up to the shorter run), not full optimal best-match — the pseudocode's open question. Below-threshold pairs emit `Removed` then `Added`. Adequate and fully covered; can upgrade later without touching callers.
+- `extend_span` uses `match spans.last_mut()` (combinator) instead of `if let` → no dead branch, 100% regions.
+- Threshold constant `PAIR_THRESHOLD = 0.5` per pseudocode.
+
+🔍 Considerations for next steps:
+- Step 7 (render POC) consumes `flattened_rows()` and must render only the visible window. Modified rows now carry spans for later intra-line emphasis (Step 11), but Step 7 only needs basic per-row rendering + virtualization proof.

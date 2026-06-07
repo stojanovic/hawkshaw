@@ -109,6 +109,10 @@ fn parse_patch(patch: &Patch, hunks: &mut Vec<Hunk>) -> Result<()> {
             }
             hunk.raw_patch.push_str(&text);
         }
+        // Pair adjacent removed/added runs into side-by-side Modified rows. The
+        // raw patch text above is left untouched — it is what apply hands back
+        // to git.
+        hunk.rows = crate::diff::pair_rows(hunk.rows);
         hunks.push(hunk);
     }
     Ok(())

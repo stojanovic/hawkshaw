@@ -7,6 +7,7 @@
 //! crate and its 100% coverage gate.
 
 pub mod app_loop;
+pub mod diff;
 pub mod git;
 pub mod model;
 pub mod terminal;

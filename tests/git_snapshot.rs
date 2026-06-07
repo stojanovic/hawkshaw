@@ -68,11 +68,14 @@ fn modified_file_has_hunk_with_raw_patch_and_rows() {
     assert!(h.raw_patch.starts_with("@@"));
     assert!(h.raw_patch.contains("-fn b() {}"));
     assert!(h.raw_patch.contains("+fn B() {}"));
-    // Rows include the removed and added lines.
+    // The b()→B() line is similar enough to pair into a single Modified row
+    // with intra-line highlight spans; context rows remain.
     let kinds: Vec<RowKind> = h.rows.iter().map(|r| r.kind).collect();
-    assert!(kinds.contains(&RowKind::Removed));
-    assert!(kinds.contains(&RowKind::Added));
+    assert!(kinds.contains(&RowKind::Modified));
     assert!(kinds.contains(&RowKind::Context));
+    let modified = h.rows.iter().find(|r| r.kind == RowKind::Modified).unwrap();
+    assert!(!modified.old_spans.is_empty());
+    assert!(!modified.new_spans.is_empty());
 }
 
 #[test]
