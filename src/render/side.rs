@@ -11,6 +11,7 @@ use ratatui::text::{Line, Span};
 
 use super::highlight::Highlighter;
 use crate::model::{FlatRow, RowKind, Span as ChangeSpan};
+use crate::theme;
 
 /// Fixed horizontal overhead: cursor bar (1) + two 5-col gutters + " │ " (3).
 const OVERHEAD: usize = 1 + 5 + 3 + 5;
@@ -32,9 +33,9 @@ pub fn row_lines(
     // Old/new change tint, or `None` to use syntax colours (context rows).
     let (old_tint, new_tint) = match row.kind {
         RowKind::Context => (None, None),
-        RowKind::Added => (None, Some(Color::Green)),
-        RowKind::Removed => (Some(Color::Red), None),
-        RowKind::Modified => (Some(Color::Red), Some(Color::Green)),
+        RowKind::Added => (None, Some(theme::ADDED)),
+        RowKind::Removed => (Some(theme::REMOVED), None),
+        RowKind::Modified => (Some(theme::REMOVED), Some(theme::ADDED)),
     };
 
     let old_text = row.old_text.as_deref().unwrap_or("");
@@ -52,7 +53,7 @@ pub fn row_lines(
         let new_gutter = if first { gutter(row.new_lineno) } else { blank_gutter() };
 
         let mut spans = vec![
-            Span::styled(cursor.to_string(), Style::default().fg(Color::Cyan)),
+            Span::styled(cursor.to_string(), Style::default().fg(theme::CURSOR)),
             Span::styled(old_gutter, gutter_style()),
         ];
         spans.extend(old_cells.get(i).cloned().unwrap_or_else(|| blank.clone()));
@@ -127,7 +128,7 @@ fn char_style(
 ) -> Style {
     let color = match tint {
         Some(c) => c,
-        None => colors.get(i).copied().flatten().unwrap_or(Color::Gray),
+        None => colors.get(i).copied().flatten().unwrap_or(theme::CONTEXT),
     };
     let mut style = Style::default().fg(color);
     if in_span(i, emphasis) {
@@ -145,7 +146,7 @@ fn blank_cell(col_width: usize) -> Vec<Span<'static>> {
 }
 
 fn gutter_style() -> Style {
-    Style::default().fg(Color::DarkGray)
+    Style::default().fg(theme::GUTTER)
 }
 
 /// A 5-char line-number gutter ("NNNN "), or blank when the side is absent.

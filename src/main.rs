@@ -44,7 +44,33 @@ impl EventSource for CrosstermEvents {
     }
 }
 
+const USAGE: &str = "\
+triage — review unstaged git changes one hunk at a time
+
+USAGE:
+    triage            review the current repository's working tree
+    triage --help     show this help
+    triage --version  show the version
+
+KEYS (also available in-app via ?):
+    j/k scroll   J/K hunk   h/l file   g/G top/bottom   Ctrl-d/u half page
+    y/n stage·skip hunk     Y/N whole file     dd/DD discard (confirm)
+    u undo       r refresh  ? help      q quit
+
+A wide terminal (>=120 cols) is recommended for the side-by-side view.
+";
+
 fn main() -> anyhow::Result<()> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.iter().any(|a| a == "--version" || a == "-V") {
+        println!("triage {}", triage::version());
+        return Ok(());
+    }
+    if args.iter().any(|a| a == "--help" || a == "-h") {
+        print!("{USAGE}");
+        return Ok(());
+    }
+
     let repo = Repo::open(".")?;
     let files = repo.snapshot()?;
     if files.is_empty() {

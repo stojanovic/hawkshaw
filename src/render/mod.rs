@@ -9,11 +9,12 @@ mod side;
 pub use highlight::Highlighter;
 
 use ratatui::layout::{Constraint, Layout, Rect};
-use ratatui::style::{Color, Modifier, Style};
+use ratatui::style::{Modifier, Style};
 use ratatui::widgets::Paragraph;
 use ratatui::Frame;
 
 use crate::model::{App, FileStatus, Mode};
+use crate::theme;
 
 /// Draw a full frame: header, body, footer, and any active modal overlay.
 pub fn render(frame: &mut Frame, app: &App, highlighter: &Highlighter) {
@@ -51,8 +52,8 @@ fn draw_header(frame: &mut Frame, area: Rect, app: &App) {
         None => " triage — working tree clean".to_string(),
     };
     let style = Style::default()
-        .fg(Color::Black)
-        .bg(Color::Cyan)
+        .fg(theme::HEADER_FG)
+        .bg(theme::HEADER_BG)
         .add_modifier(Modifier::BOLD);
     frame.render_widget(Paragraph::new(text).style(style), area);
 }
@@ -60,7 +61,7 @@ fn draw_header(frame: &mut Frame, area: Rect, app: &App) {
 fn draw_footer(frame: &mut Frame, area: Rect, _app: &App) {
     let hint = " j/k scroll · J/K hunk · h/l file · y stage · n skip · dd discard · u undo · ? help · q quit";
     frame.render_widget(
-        Paragraph::new(hint).style(Style::default().fg(Color::DarkGray)),
+        Paragraph::new(hint).style(Style::default().fg(theme::GUTTER)),
         area,
     );
 }

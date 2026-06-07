@@ -564,3 +564,28 @@ index in the decided state and exits cleanly; `README.md` keymap matches
 
 🔍 Considerations for next steps:
 - Step 13: palette module, README + `--help`, an end-to-end scripted-session integration test, and removing the Step-1 `version()` placeholder if now unused (it will be used by `--help`).
+
+---
+**Progress Update — Step 13** (2026-06-07) — FINAL
+
+✅ Completed
+- `src/theme.rs`: centralized restrained palette (cursor/gutter/context/added/removed + header/overlay accents); refactored `side.rs`/`render/mod.rs`/`overlay.rs` to use it.
+- `src/main.rs`: `--help` (USAGE + keymap) and `--version` (uses `triage::version()`); prints the exit summary after restoring the terminal.
+- `README.md`: purpose, install, usage, full keymap, presentation, build notes.
+- `tests/end_to_end.rs`: 3 scripted full-session tests against real scratch repos — stage-whole-file, discard-hunk, quit-with-pending — driving the real `run` loop end to end.
+
+📝 Final state:
+- **118 tests pass** (unit + integration + e2e). Release binary builds; `--help`/`--version` work.
+- **Coverage gate green crate-wide:** lines 100%, functions 100%, regions ≈98.8% (≥90 floor). `src/main.rs` (thin glue) excluded; `tests/` excluded.
+- All spec Key Decisions implemented: hunk-level verdicts; unstaged/untracked/deleted scope only; no in-app commit; quit warning; 10k-line virtualization; intra-line highlight + dual gutters; Ctrl-not-Cmd keymap; syntect highlighting; full undo stack.
+
+### Deviations from the original plan (summary)
+- Coverage gate is **lines+functions 100%, regions ≥90%** (exact-100% regions fights compiler-generated branches). Per user direction.
+- TDD adopted from Step 4 onward (per user direction).
+- Real terminal/event I/O lives in the excluded `main.rs` (stable Rust lacks per-fn `#[coverage(off)]`).
+- Git layer tested via integration tests in `tests/` (excluded from the src gate); render/event/model/undo via in-crate unit tests with injected fakes.
+- Per-line **stateless** syntect highlighting (virtualization-compatible; multi-line constructs may mis-highlight) — the per-file HighlightState cache was unnecessary.
+- v1 row pairing is index-aligned, not optimal best-match (pseudocode open question).
+- `Y`/`N` bulk verdicts are not undo-recorded; discards are not undo-recorded.
+
+### Implementation complete — ready for review.

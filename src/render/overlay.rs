@@ -1,12 +1,13 @@
 //! Modal overlays: the help screen and the confirm prompt (pseudocode §5).
 
 use ratatui::layout::{Constraint, Flex, Layout, Rect};
-use ratatui::style::{Color, Modifier, Style};
+use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Text};
 use ratatui::widgets::{Block, Borders, Clear, Paragraph};
 use ratatui::Frame;
 
 use crate::model::{FileStatus, PendingAction};
+use crate::theme;
 
 const HELP: &[&str] = &[
     "triage — keys",
@@ -30,7 +31,7 @@ pub fn draw_help(frame: &mut Frame) {
     let block = Block::default()
         .borders(Borders::ALL)
         .title(" help ")
-        .style(Style::default().bg(Color::Black).fg(Color::Gray));
+        .style(Style::default().bg(theme::OVERLAY_BG).fg(theme::HELP_FG));
     frame.render_widget(Clear, area);
     frame.render_widget(Paragraph::new(Text::from(lines)).block(block), area);
 }
@@ -41,8 +42,8 @@ pub fn draw_confirm(frame: &mut Frame, action: PendingAction, status: FileStatus
     let area = centered(frame.area(), prompt.len() as u16 + 6, 3);
     let block = Block::default().borders(Borders::ALL).style(
         Style::default()
-            .bg(Color::Black)
-            .fg(Color::Yellow)
+            .bg(theme::OVERLAY_BG)
+            .fg(theme::CONFIRM_FG)
             .add_modifier(Modifier::BOLD),
     );
     frame.render_widget(Clear, area);
