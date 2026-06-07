@@ -1,0 +1,347 @@
+# `triage` — Implementation Plan (full-auto, 100% coverage, subagent-ready)
+
+Companion to `roadmap/triage-git-review-tool.md` (spec) and
+`roadmap/triage-pseudocode.md` (architecture sketch). This document is the
+**execution plan**: how the spec becomes a tested Rust crate, broken into
+independently verifiable steps each sized for a single subagent.
+
+It contains decisions, file boundaries, and verification — **no code**. Where a
+behavior is already specified, it is cited as `triage-pseudocode.md:NN` or
+`triage-git-review-tool.md:NN` rather than restated.
+
+-----
+
+## Executive Summary
+
+**Current State.** The repository contains two specs (`triage-git-review-tool.md`,
+`triage-pseudocode.md`) and `.claude/` config. No crate, no code, no tests.
+Rust 1.94 is available; no coverage tooling is installed.
+
+**Target State.** A single-binary Rust crate `triage` implementing the spec:
+snapshot → present (side-by-side, virtualized) → collect hunk verdicts → apply to
+git → exit to shell. The crate is split into a thin `main.rs` glue layer and a
+fully testable `lib.rs`, with **100% line+region coverage enforced in CI** and an
+architecture where each module can be built and verified by an independent
+subagent against a fixed contract (the Step 2 data model).
+
+**Benefits.** The risk areas the spec flags — libgit2 apply semantics
+(`triage-git-review-tool.md:217`) and 10k-line virtualization
+(`triage-git-review-tool.md:118`) — are isolated into dedicated, separately
+verifiable steps built and proven before any UI depends on them.
+
+-----
+
+## Architecture Overview
+
+### Crate layout (target)
+
+```
+Cargo.toml
+src/
+  main.rs          thin glue: open repo, build App, call run(); coverage-excluded
+  lib.rs           library root; re-exports; wires run loop
+  model.rs         pure data model (§1 of pseudocode) — the shared contract
+  app_loop.rs      injectable run loop: run(backend, event_source, repo, app)
+  terminal.rs      RAII alt-screen/raw-mode guard behind a Terminal trait
+  theme.rs         palette constants (restrained color scheme)
+  git/
+    mod.rs         Repo facade + trait boundary used by event/undo layers
+    snapshot.rs    snapshot(), build_modified/untracked/deleted (§3)
+    patch.rs       make_patch / single-hunk patch construction
+    apply.rs       stage_hunk / discard_hunk / discard_file (§3, highest risk)
+  diff/
+    mod.rs
+    pairing.rs     pair_rows + intra-line char spans via `similar` (§3)
+  render/
+    mod.rs         render(): header + body + footer + overlays (§4)
+    body.rs        virtualized body, scroll clamp (§4)
+    side.rs        render_side: dual gutters, soft-wrap, line tint (§4)
+    highlight.rs   syntect base highlight + lazy per-file cache (§4)
+    overlay.rs     help / confirm / quit-with-pending overlays (§5)
+  event.rs         dispatch(): key → state transition + verdict calls (§5)
+  undo.rs          undo stack + reverse_git_effect (§5)
+tests/
+  support/         scratch-repo fixture builders (temp git repos via git2)
+  end_to_end.rs    scripted full-session integration test
+```
+
+This mirrors the pseudocode sections 1–5 one module-group per section. The split
+is the testability strategy, not decoration — see Key Design Decisions.
+
+### Dependency chain (no cycles)
+
+```
+model.rs ── foundation, depends on nothing
+  ├─ terminal.rs, app_loop.rs        (runtime skeleton)
+  ├─ git/snapshot.rs ─ git/apply.rs  (apply depends on snapshot + patch)
+  ├─ diff/pairing.rs
+  └─ render/* ─ event.rs ─ undo.rs   (event depends on git+model; undo on event+git)
+```
+
+`model.rs` is the single shared contract. Every later module depends only on it
+plus its own cluster, never on a sibling cluster's internals — this is what lets
+clusters be handed to **parallel subagents** once Steps 1–2 land. Verified: no
+module imports a module that (transitively) imports it back.
+
+### Not applicable to this project
+
+- **CloudFormation / stack dependencies** — N/A (local CLI, no infrastructure).
+- **Frontend wiring / init order** — N/A (no frontend).
+- **OpenAPI snapshot + `apps/docs` narrative guide + `meta.json`** — N/A. There is
+  no HTTP API surface; the public surface is the CLI keymap and `--help`. The
+  user-facing documentation artifact for this tool is `README.md` + `--help`
+  text, produced in the final step (Step 13), not an `apps/docs` page.
+
+-----
+
+## Components Analysis
+
+| Component | Responsibility | Spec ref | How it reaches 100% coverage | Risk |
+|-----------|----------------|----------|------------------------------|------|
+| `model.rs` | Pure types: `FileStatus`, `Verdict`, `Span`, `DiffRow`, `Hunk`, `FileEntry`, `App`; pure helpers (`flattened_rows`, scroll clamp, advance logic) | pseudocode:9–56 | Plain unit tests on pure functions; no I/O | Low |
+| `terminal.rs` | Enter/leave alt-screen + raw mode; restore on panic | pseudocode:73,84,89 | `Terminal` trait + fake impl asserts enter/leave ordering; real crossterm impl is the only coverage-excluded surface | Med (teardown correctness) |
+| `app_loop.rs` | `run()` loop: render → read event → dispatch → quit | pseudocode:76–87 | Injected `EventSource` (scripted iterator) + `TestBackend`; loop fully driven in-test | Med |
+| `git/snapshot.rs` | Status walk; build entries for Modified/Untracked/Deleted | pseudocode:100–139 | Integration tests vs temp scratch repos (real git2) for each status | Med |
+| `git/patch.rs` | Build single-hunk unified patch from a `Hunk` | pseudocode:58–59,175 | Unit tests on patch text; round-trip via apply | Med |
+| `git/apply.rs` | `stage_hunk`/`discard_hunk`/`discard_file` to index/worktree | pseudocode:169–191 | Integration tests vs scratch repos, all 3 statuses, assert index + worktree state | **High** (libgit2 apply, spec:217) |
+| `diff/pairing.rs` | Run-pairing + `similar` char spans + abandon-threshold | pseudocode:144–164 | Unit tests: pure runs, paired runs, sub-threshold split | Med |
+| `render/body.rs` | Virtualized window; scroll clamp | pseudocode:217–235 | `TestBackend` asserts only `height` rows styled; clamp edges | High (perf target, spec:118) |
+| `render/side.rs` | Dual gutters, soft-wrap, red/green tint | pseudocode:237–239 | `TestBackend` buffer assertions incl. wrapped continuation | Med |
+| `render/highlight.rs` | syntect base + lazy per-file cache | pseudocode:54,239 | Unit tests on highlighted spans + cache-hit path | Med |
+| `render/overlay.rs` | Help, confirm, quit-with-pending modals | pseudocode:208–209,319–334 | `TestBackend` per overlay mode | Low |
+| `event.rs` | `dispatch()`: keys → nav/verdict/confirm transitions | pseudocode:249–334 | Pure state-transition tests over `App` + fake `Repo` | Med |
+| `undo.rs` | Undo stack + reverse git effect | pseudocode:292–304 | Apply-then-undo integration asserts state restored | Med |
+
+-----
+
+## Implementation Plan
+
+Ordering follows the skill's principle (validation → POC → low → high → cleanup)
+and the spec's own build order (`triage-pseudocode.md:338–352`): the git **apply**
+risk area (Step 5) is built and proven against a scratch repo before any UI binds
+to it. Every step is independently buildable, leaves the tree green, and is
+rollback-able by reverting its commit. Max 3–4 files per step, strictly.
+
+Each step's Definition of Done is identical and non-negotiable:
+`cargo build` + `cargo clippy -D warnings` + `cargo test` pass, **and
+`cargo llvm-cov` reports 100% line+region for every file created/modified in the
+step** (coverage-excluded glue per the Key Design Decisions only).
+
+### Step 1: Scaffold, lib/bin split, and the coverage gate
+**Goal**: A buildable crate whose CI fails below 100% coverage — established
+before any feature code, so the gate is never retrofitted.
+
+**Files to create**:
+1. `Cargo.toml` — pin `ratatui`, `crossterm`, `git2`, `syntect`, `similar`,
+   `anyhow`; dev: `tempfile`, `insta` (snapshot assertions); synchronous, no tokio
+   (spec:186).
+2. `src/lib.rs` — empty library root.
+3. `src/main.rs` — minimal `fn main()` calling into lib.
+4. `.github/workflows/ci.yml` — build, clippy, test, `cargo llvm-cov --fail-under-lines 100`.
+
+**Verification**: `cargo build` and `cargo test` succeed; CI workflow YAML parses;
+`cargo llvm-cov` runs and reports 100% on the empty crate.
+
+### Step 2: Core data model (the shared contract)
+**Goal**: Freeze the types every later step depends on.
+
+**Files to create**: `src/model.rs` (all `§1` types + pure helpers).
+**Files to modify**: `src/lib.rs` (expose `model`).
+
+**Verification**: Unit tests cover every enum/struct and pure helper
+(`flattened_rows`, scroll clamp, `advance_hunk`/`advance_file` target selection at
+boundaries); 100% coverage of `model.rs`.
+
+### Step 3: Terminal lifecycle guard + injectable run loop
+**Goal**: The runtime skeleton — draws a frame, quits on `q`, **always** restores
+the terminal (incl. on panic, pseudocode:89).
+
+**Files to create**:
+1. `src/terminal.rs` — `Terminal` trait + RAII guard; real crossterm impl.
+2. `src/app_loop.rs` — `run(backend, event_source, repo, app)` over injected deps.
+**Files to modify**: `src/main.rs` (wire real backend + event source).
+
+**Verification**: Loop driven by a scripted `EventSource` over `TestBackend`
+quits on `q`, ignores `Resize` (pseudocode:79); fake terminal asserts
+enter-before/leave-after and leave-on-panic ordering; 100% on `terminal.rs` (minus
+the documented crossterm-call exclusion) and `app_loop.rs`.
+
+### Step 4: Git snapshot layer
+**Goal**: Read the working tree into `FileEntry`s for all three statuses.
+
+**Files to create**:
+1. `src/git/mod.rs` — `Repo` facade + trait boundary.
+2. `src/git/snapshot.rs` — `snapshot`, `build_modified/untracked/deleted`.
+3. `tests/support/scratch_repo.rs` — temp-repo fixture builder.
+
+**Verification**: Against scratch repos, `snapshot` yields exactly the expected
+entries for modified, untracked, and deleted files, and **ignores already-staged
+files** (spec:109–111); 100% coverage.
+
+### Step 5: Git apply layer — **highest-risk, proven before UI**
+**Goal**: Stage/discard a single hunk and discard a whole file, correctly, across
+Modified/Untracked/Deleted (`triage-git-review-tool.md:217`).
+
+**Files to create**:
+1. `src/git/patch.rs` — single-hunk patch construction.
+2. `src/git/apply.rs` — `stage_hunk`, `discard_hunk`, `discard_file`.
+**Files to modify**: `src/git/mod.rs` (expose apply API).
+
+**Verification**: Integration tests assert post-conditions on **both index and
+working tree** for: stage hunk (index changes, worktree untouched, pseudocode:176);
+discard hunk (reverse-apply to worktree); discard file (checkout HEAD / delete
+untracked); each across all three statuses. 100% coverage.
+
+### Step 6: Diff pairing + intra-line highlighting
+**Goal**: Turn libgit2's flat −/+/context lines into paired `DiffRow`s with char
+spans, abandoning pairing below the similarity threshold (pseudocode:154).
+
+**Files to create**: `src/diff/mod.rs`, `src/diff/pairing.rs`.
+
+**Verification**: Unit tests for pure additions, pure removals, 1:1 modified,
+asymmetric runs (3 deleted/2 added), and sub-threshold pairs that split into
+separate −/+ blocks; char spans correct; 100% coverage.
+
+### Step 7: Render POC — unified body + virtualization
+**Goal**: Prove the 10k-line target: only the visible window is ever styled
+(spec:118, pseudocode:212).
+
+**Files to create**: `src/render/mod.rs`, `src/render/body.rs`.
+**Files to modify**: `src/lib.rs` (expose `render`).
+
+**Verification**: `TestBackend` confirms exactly `body_height` rows rendered
+regardless of total rows; scroll clamp holds at both ends; a 10k-row fixture
+renders in constant work; 100% coverage.
+
+### Step 8: Event dispatch — navigation + verdicts
+**Goal**: Keys drive navigation and hunk/file verdicts (pseudocode:249–289).
+
+**Files to create**: `src/event.rs`.
+**Files to modify**: `src/app_loop.rs` (route keys through `dispatch`).
+
+**Verification**: State-transition tests over `App` + fake `Repo` for j/k/Ctrl-d/u,
+g/G, J/K, h/l, and y/n/Y/N including `advance_hunk`/`advance_file` and the
+park-on-last behavior (pseudocode:287–289); 100% coverage.
+
+### Step 9: Undo
+**Goal**: Reverse the last verdict and its git effect (pseudocode:292–304).
+
+**Files to create**: `src/undo.rs`.
+**Files to modify**: `src/event.rs` (record + `u` binding).
+
+**Verification**: Apply-then-undo integration restores verdict and git state for
+stage and discard; empty-stack undo is a no-op; ship single-level first if
+full-stack reversal proves fiddly (open question, pseudocode:306). 100% coverage.
+
+### Step 10: Side-by-side layout + dual gutters + soft-wrap
+**Goal**: Replace unified body with aligned side-by-side; dual old/new gutters;
+soft-wrap with indented continuation (pseudocode:237–239, spec:228).
+
+**Files to create**: `src/render/side.rs`.
+**Files to modify**: `src/render/body.rs` (call `render_side` per column).
+
+**Verification**: `TestBackend` asserts column alignment, both gutters, red/green
+tint by `DiffRow.kind`, and wrapped-line continuation indent; 100% coverage.
+
+### Step 11: Syntax highlighting + intra-line span overlay
+**Goal**: syntect base highlight per visible line, intra-line spans layered on top,
+lazy per-file cache (pseudocode:54,239).
+
+**Files to create**: `src/render/highlight.rs`.
+**Files to modify**: `src/render/side.rs` (apply highlight before tint/spans).
+
+**Verification**: Highlighted spans present for a known grammar; cache populated
+once per file and reused; spans layer over base; 100% coverage.
+
+### Step 12: Overlays — confirm, help, quit-with-pending, summary
+**Goal**: Destructive actions route through Confirm mode; help overlay; quit warns
+on undecided hunks; exit prints the summary line (pseudocode:319–334,309–317,85).
+
+**Files to create**: `src/render/overlay.rs`.
+**Files to modify**: `src/event.rs` (Confirm/Help routing; `dd`/`DD` two-key arm),
+`src/app_loop.rs` (print summary on exit).
+
+**Verification**: Confirm flow gates `dd`/`DD`/untracked-discard; cancel on any
+other key; `q` with pending hunks shows the warning then quits on `y`; summary
+reads "N staged · N skipped · N discarded"; 100% coverage.
+
+### Step 13: Palette, docs, end-to-end integration, cleanup
+**Goal**: Restrained palette; user-facing docs; one full-session test; remove
+scaffolding stubs.
+
+**Files to create**: `src/theme.rs`, `README.md`, `tests/end_to_end.rs`.
+**Files to modify/delete**: remove any Step-1 placeholder stubs.
+
+**Verification**: End-to-end scripted session against a scratch repo lands the
+index in the decided state and exits cleanly; `README.md` keymap matches
+`event.rs` and the spec keymap (spec:127–157); `--help` matches; **whole-crate**
+`cargo llvm-cov` reports 100%.
+
+-----
+
+## Success Criteria
+
+- Every spec Key Decision (spec:97–125) is implemented: hunk-level verdicts,
+  unstaged/untracked/deleted scope only, no in-app commit, quit-warning,
+  10k-line virtualization, intra-line highlight + dual gutters, Ctrl-not-Cmd keymap.
+- The settled keymap (spec:127–157) is bound exactly, verified against `README.md`.
+- Terminal is restored on normal exit **and** on panic.
+- `cargo clippy -D warnings` clean; `cargo llvm-cov` = 100% line+region crate-wide,
+  enforced by CI (Step 1 gate).
+- Git apply correctness proven against scratch repos for all three file statuses
+  before any UI depends on it.
+
+## Key Design Decisions
+
+1. **Thin `main`, testable `lib`.** All logic lives behind `run(backend,
+   event_source, repo, app)` with injected dependencies. `main.rs` is ~glue only
+   and is the sole coverage-excluded region (documented `#[cfg(not(coverage))]` /
+   `--ignore-filename-regex`), so 100% is achievable without faking a real TTY.
+2. **Inject the backend, event source, and repo.** Rendering is asserted via
+   ratatui `TestBackend`; the loop is driven by a scripted event iterator; git is
+   exercised against **real temp repos** (not mocks) because the risk is libgit2
+   semantics, not our wiring (spec:217).
+3. **`model.rs` is the frozen contract.** It lands in Step 2 before any consumer,
+   so the git, diff, render, and event clusters can be developed by independent
+   subagents in parallel against a stable interface.
+4. **Risk-first ordering.** Git apply (Step 5) precedes all UI, matching the
+   spec's explicit instruction to prove it against a scratch repo first
+   (pseudocode:196,342).
+5. **Coverage gate exists from Step 1.** Enforcing 100% on an empty crate and
+   growing under the gate is cheaper and safer than retrofitting it later.
+6. **Subagent execution contract.** Each step names its create/modify files, its
+   single verification command set, and depends only on already-merged steps —
+   so a subagent can complete and self-verify a step in isolation, and the
+   checkpoint review (per `/iterativeplanning`) happens between steps.
+7. **Single-level undo first.** Per the open question (pseudocode:306), ship
+   single-level undo if full-stack git reversal proves fiddly; the `UndoEntry`
+   shape supports a stack later without a model change.
+
+## Risks & Mitigation
+
+| Risk | Mitigation |
+|------|------------|
+| libgit2 apply semantics differ per file status (spec:217) | Step 5 isolated, built before UI, integration-tested on index **and** worktree for all 3 statuses |
+| 100% coverage blocked by un-fakeable TTY/teardown | Backend/terminal/event injected; real crossterm calls confined to a documented coverage-excluded region (Decision 1) |
+| Virtualization regressing under later render changes | Step 7 invariant ("only `body_height` rows styled") re-asserted by tests through Steps 10–11 |
+| Intra-line pairing producing fake "modified" noise | Similarity threshold with explicit split-to-separate-blocks below it, unit-tested (Step 6) |
+| Subagent steps drifting from the contract | `model.rs` frozen in Step 2; CI gate + per-step file boundaries catch drift immediately |
+
+-----
+
+## Affected Files Summary
+
+**New (all steps — greenfield):** `Cargo.toml`, `.github/workflows/ci.yml`,
+`src/main.rs`, `src/lib.rs`, `src/model.rs`, `src/app_loop.rs`, `src/terminal.rs`,
+`src/theme.rs`, `src/git/{mod,snapshot,patch,apply}.rs`,
+`src/diff/{mod,pairing}.rs`, `src/render/{mod,body,side,highlight,overlay}.rs`,
+`src/event.rs`, `src/undo.rs`, `tests/support/scratch_repo.rs`,
+`tests/end_to_end.rs`, `README.md`.
+
+**Modified:** `src/lib.rs`, `src/main.rs`, `src/git/mod.rs`, `src/render/body.rs`,
+`src/render/side.rs`, `src/event.rs`, `src/app_loop.rs` (incrementally, per step).
+
+**Deleted:** Step-1 placeholder stubs (Step 13).
+
+**Out of scope / unchanged:** `roadmap/*.md` (specs), `.claude/` config — no
+`apps/docs` / OpenAPI surface exists for this CLI (see Architecture Overview).
