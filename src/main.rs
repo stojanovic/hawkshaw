@@ -16,6 +16,7 @@ use ratatui::backend::CrosstermBackend;
 use ratatui::Terminal;
 
 use triage::app_loop::{run, EventSource};
+use triage::git::Repo;
 use triage::model::App;
 use triage::terminal::{TerminalControl, TerminalGuard};
 
@@ -44,14 +45,19 @@ impl EventSource for CrosstermEvents {
 }
 
 fn main() -> anyhow::Result<()> {
-    // git snapshot is wired in a later step; for now start with no files.
-    let mut app = App::new(Vec::new());
+    let repo = Repo::open(".")?;
+    let files = repo.snapshot()?;
+    if files.is_empty() {
+        println!("nothing to triage — working tree clean");
+        return Ok(());
+    }
+    let mut app = App::new(files);
 
     let mut guard = TerminalGuard::enter(CrosstermControl)?;
     let mut terminal = Terminal::new(CrosstermBackend::new(io::stdout()))?;
     let mut events = CrosstermEvents;
 
-    let result = run(&mut terminal, &mut events, &mut app);
+    let result = run(&mut terminal, &mut events, &mut app, &repo);
 
     // Restore the terminal before reporting any error from the loop.
     guard.leave()?;

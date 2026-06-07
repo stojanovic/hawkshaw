@@ -8,6 +8,7 @@
 
 pub mod app_loop;
 pub mod diff;
+pub mod event;
 pub mod git;
 pub mod model;
 pub mod render;

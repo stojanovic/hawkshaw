@@ -32,19 +32,29 @@ impl Repo {
     pub fn snapshot(&self) -> Result<Vec<FileEntry>> {
         snapshot::snapshot(&self.inner)
     }
+}
 
+/// The verdict-application boundary the event layer depends on. Injecting this
+/// (rather than a concrete `Repo`) keeps dispatch testable with a fake that
+/// records calls and never touches a real repository. It is the only verdict
+/// API on `Repo` — callers bring the trait into scope.
+pub trait VerdictApply {
     /// Stage `hunk` of `file` into the index, leaving the working tree as-is.
-    pub fn stage_hunk(&self, file: &FileEntry, hunk: &Hunk) -> Result<()> {
+    fn stage_hunk(&self, file: &FileEntry, hunk: &Hunk) -> Result<()>;
+    /// Discard `hunk` of `file` from the working tree (destructive).
+    fn discard_hunk(&self, file: &FileEntry, hunk: &Hunk) -> Result<()>;
+    /// Discard the whole `file`: delete it (untracked) or restore it to HEAD.
+    fn discard_file(&self, file: &FileEntry) -> Result<()>;
+}
+
+impl VerdictApply for Repo {
+    fn stage_hunk(&self, file: &FileEntry, hunk: &Hunk) -> Result<()> {
         apply::stage_hunk(&self.inner, file, hunk)
     }
-
-    /// Discard `hunk` of `file` from the working tree (destructive).
-    pub fn discard_hunk(&self, file: &FileEntry, hunk: &Hunk) -> Result<()> {
+    fn discard_hunk(&self, file: &FileEntry, hunk: &Hunk) -> Result<()> {
         apply::discard_hunk(&self.inner, file, hunk)
     }
-
-    /// Discard the whole `file`: delete it (untracked) or restore it to HEAD.
-    pub fn discard_file(&self, file: &FileEntry) -> Result<()> {
+    fn discard_file(&self, file: &FileEntry) -> Result<()> {
         apply::discard_file(&self.inner, file)
     }
 }

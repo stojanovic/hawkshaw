@@ -478,3 +478,22 @@ index in the decided state and exits cleanly; `README.md` keymap matches
 
 🔍 Considerations for next steps:
 - Step 8 (event dispatch) replaces `handle_key` with full navigation + verdicts, and must thread a `Repo` through so `y/n/Y/N/dd/DD` can call the apply layer. `run`'s signature will gain a repo/verdict-sink parameter.
+
+---
+**Progress Update — Step 8** (2026-06-07)
+
+✅ Completed
+- `src/event.rs`: `dispatch` over `App` + injected `VerdictApply`, covering all navigation (j/k/Ctrl-d/Ctrl-u/Space/b/g/G/J/K/h/l + arrows/Home/End) and verdicts (y/n stage·skip+advance, Y/N whole-file + advance file), q→Quit. Helpers `stage_current`/`set_current`/`stage_remaining`/`skip_remaining`/`advance_file`. 16 tests incl. empty-app no-ops and stage-error propagation.
+- `src/git/mod.rs`: `VerdictApply` trait is now the **only** verdict API on `Repo` (removed the duplicate inherent methods); apply integration tests import the trait.
+- `src/app_loop.rs`: `run` is generic over `A: VerdictApply`, computes body height from terminal size, routes keys through `dispatch`. `Outcome`/`dispatch` moved out of app_loop into `event`.
+- `src/main.rs`: opens repo, snapshots, exits on clean tree, runs with `&repo` as the sink.
+
+📝 Important notes / decisions:
+- **Dispatch depends on the `VerdictApply` trait, not concrete `Repo`** → event/loop tests use a recording fake; no real git in those tests. The git apply path is covered by the Step 5 integration tests.
+- `J` to a near-end hunk sets scroll to the hunk offset, then `clamp_scroll` pulls it to `max_scroll` so the screen stays full — the hunk remains visible (documented in the test).
+- Verdict errors propagate up through `run` → `main` (terminal restored first). Acceptable for v1; could be surfaced in-UI later.
+- `dd`/`DD`/`u`/`?`/`r` intentionally fall through as no-ops; wired in Steps 9 & 12.
+
+🔍 Considerations for next steps:
+- Step 9 (undo): record an undo entry on each verdict and reverse the git effect on `u`. Note discards are destructive — undo of a discard is likely out of scope (single-level, stage/skip first).
+- The `VerdictApply` trait may need an `unstage`/reverse method for undo of staging.

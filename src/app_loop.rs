@@ -11,10 +11,13 @@
 
 use std::io;
 
-use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind};
+use anyhow::Result;
+use crossterm::event::Event;
 use ratatui::backend::Backend;
 use ratatui::Terminal;
 
+use crate::event::{dispatch, Outcome};
+use crate::git::VerdictApply;
 use crate::model::App;
 use crate::render::render;
 
@@ -24,26 +27,23 @@ pub trait EventSource {
     fn next_event(&mut self) -> io::Result<Event>;
 }
 
-/// What a key press means for the loop.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Outcome {
-    Continue,
-    Quit,
-}
-
-/// Run the event loop until a quit is requested or the event source errors.
-pub fn run<B: Backend, E: EventSource>(
+/// Run the event loop until a quit is requested, the event source errors, or a
+/// verdict application fails.
+pub fn run<B: Backend, E: EventSource, A: VerdictApply>(
     terminal: &mut Terminal<B>,
     events: &mut E,
     app: &mut App,
-) -> io::Result<()> {
+    apply: &A,
+) -> Result<()> {
     loop {
         terminal.draw(|frame| render(frame, app))?;
+        // Body height = total minus the one-line header and footer.
+        let body_height = terminal.size()?.height.saturating_sub(2) as usize;
         match events.next_event()? {
             // Resize re-renders on the next iteration; nothing else to do.
             Event::Resize(_, _) => continue,
             Event::Key(key) => {
-                if handle_key(app, key) == Outcome::Quit {
+                if dispatch(app, apply, key, body_height)? == Outcome::Quit {
                     break;
                 }
             }
@@ -54,23 +54,12 @@ pub fn run<B: Backend, E: EventSource>(
     Ok(())
 }
 
-/// Map a key event to a loop outcome. Step 3 handles only quit; later steps
-/// replace this with full dispatch over navigation and verdicts.
-fn handle_key(_app: &mut App, key: KeyEvent) -> Outcome {
-    // Ignore key-release events (some terminals report them).
-    if key.kind == KeyEventKind::Release {
-        return Outcome::Continue;
-    }
-    match key.code {
-        KeyCode::Char('q') => Outcome::Quit,
-        _ => Outcome::Continue,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crossterm::event::KeyModifiers;
+    use crate::git::VerdictApply;
+    use crate::model::{FileEntry, Hunk};
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
     use ratatui::backend::TestBackend;
     use std::collections::VecDeque;
 
@@ -95,6 +84,30 @@ mod tests {
         }
     }
 
+    /// A no-op verdict sink for loop tests (verdict logic is tested in `event`).
+    struct NoopApply;
+    impl VerdictApply for NoopApply {
+        fn stage_hunk(&self, _f: &FileEntry, _h: &Hunk) -> Result<()> {
+            Ok(())
+        }
+        fn discard_hunk(&self, _f: &FileEntry, _h: &Hunk) -> Result<()> {
+            Ok(())
+        }
+        fn discard_file(&self, _f: &FileEntry) -> Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn noop_apply_is_inert() {
+        use crate::model::FileStatus;
+        let f = FileEntry::new("x.txt", FileStatus::Modified, vec![]);
+        let h = Hunk::new(1, 1, vec![], "p");
+        NoopApply.stage_hunk(&f, &h).unwrap();
+        NoopApply.discard_hunk(&f, &h).unwrap();
+        NoopApply.discard_file(&f).unwrap();
+    }
+
     fn press(c: char) -> Event {
         Event::Key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE))
     }
@@ -112,7 +125,7 @@ mod tests {
             Ok(press('j')),
             Ok(press('q')),
         ]);
-        run(&mut term, &mut events, &mut app).unwrap();
+        run(&mut term, &mut events, &mut app, &NoopApply).unwrap();
         // A frame was drawn at least once (empty tree → clean-tree header).
         let buf = term.backend().buffer().clone();
         let text: String = buf.content().iter().map(|c| c.symbol()).collect();
@@ -124,7 +137,7 @@ mod tests {
         let mut term = terminal();
         let mut app = App::new(vec![]);
         let mut events = Scripted::new(vec![Ok(Event::FocusGained), Ok(press('q'))]);
-        run(&mut term, &mut events, &mut app).unwrap();
+        run(&mut term, &mut events, &mut app, &NoopApply).unwrap();
     }
 
     #[test]
@@ -139,36 +152,7 @@ mod tests {
         let mut term = terminal();
         let mut app = App::new(vec![]);
         let mut events = Scripted::new(vec![Err(io::Error::other("read failed"))]);
-        let err = run(&mut term, &mut events, &mut app).unwrap_err();
+        let err = run(&mut term, &mut events, &mut app, &NoopApply).unwrap_err();
         assert_eq!(err.to_string(), "read failed");
-    }
-
-    #[test]
-    fn key_release_is_ignored() {
-        let mut app = App::new(vec![]);
-        let release_q = KeyEvent::new_with_kind(
-            KeyCode::Char('q'),
-            KeyModifiers::NONE,
-            KeyEventKind::Release,
-        );
-        assert_eq!(handle_key(&mut app, release_q), Outcome::Continue);
-    }
-
-    #[test]
-    fn handle_key_maps_q_to_quit_and_others_to_continue() {
-        let mut app = App::new(vec![]);
-        let q = KeyEvent::new(KeyCode::Char('q'), KeyModifiers::NONE);
-        assert_eq!(handle_key(&mut app, q), Outcome::Quit);
-        let j = KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE);
-        assert_eq!(handle_key(&mut app, j), Outcome::Continue);
-    }
-
-    #[test]
-    fn outcome_derives_are_exercised() {
-        let copied = Outcome::Quit;
-        let alias = copied; // Copy
-        assert_eq!(copied, alias);
-        assert_ne!(Outcome::Quit, Outcome::Continue);
-        assert!(!format!("{:?}", Outcome::Continue).is_empty());
     }
 }

@@ -1,0 +1,404 @@
+//! Key dispatch: navigation and hunk/file verdicts (pseudocode §5).
+//!
+//! Dispatch mutates [`App`] state and, for verdicts, calls the injected
+//! [`VerdictApply`] (the git layer in production, a fake in tests). Destructive
+//! actions (`dd`/`DD`), undo, help and quit-with-pending are layered in by
+//! later steps; here they fall through as no-ops.
+
+use anyhow::Result;
+use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+
+use crate::git::VerdictApply;
+use crate::model::{App, Verdict};
+
+/// What a key press means for the event loop.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Outcome {
+    Continue,
+    Quit,
+}
+
+/// Handle one key event against the app and the verdict sink.
+pub fn dispatch<A: VerdictApply>(
+    app: &mut App,
+    apply: &A,
+    key: KeyEvent,
+    body_height: usize,
+) -> Result<Outcome> {
+    if key.kind == KeyEventKind::Release {
+        return Ok(Outcome::Continue);
+    }
+    let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+    let half = (body_height / 2).max(1);
+
+    match key.code {
+        // --- within-file scroll ---
+        KeyCode::Char('j') | KeyCode::Down => app.scroll += 1,
+        KeyCode::Char('k') | KeyCode::Up => app.scroll = app.scroll.saturating_sub(1),
+        KeyCode::Char('d') if ctrl => app.scroll += half,
+        KeyCode::Char(' ') => app.scroll += half,
+        KeyCode::Char('u') if ctrl => app.scroll = app.scroll.saturating_sub(half),
+        KeyCode::Char('b') => app.scroll = app.scroll.saturating_sub(half),
+        KeyCode::Char('g') | KeyCode::Home => app.scroll = 0,
+        KeyCode::Char('G') | KeyCode::End => app.scroll = usize::MAX, // clamped below
+
+        // --- hunk / file navigation ---
+        KeyCode::Char('J') => {
+            let next = app.cur_hunk + 1;
+            app.goto_hunk(next);
+        }
+        KeyCode::Char('K') => {
+            let prev = app.cur_hunk.saturating_sub(1);
+            app.goto_hunk(prev);
+        }
+        KeyCode::Char('l') | KeyCode::Right => {
+            let next = app.cur_file + 1;
+            app.goto_file(next);
+        }
+        KeyCode::Char('h') | KeyCode::Left => {
+            let prev = app.cur_file.saturating_sub(1);
+            app.goto_file(prev);
+        }
+
+        // --- hunk-level verdicts ---
+        KeyCode::Char('y') => {
+            stage_current(app, apply)?;
+            app.advance();
+        }
+        KeyCode::Char('n') => {
+            set_current(app, Verdict::Skipped);
+            app.advance();
+        }
+
+        // --- whole-file verdicts ---
+        KeyCode::Char('Y') => {
+            stage_remaining(app, apply)?;
+            advance_file(app);
+        }
+        KeyCode::Char('N') => {
+            skip_remaining(app);
+            advance_file(app);
+        }
+
+        KeyCode::Char('q') => return Ok(Outcome::Quit),
+
+        // dd/DD, u (undo), ?, r — wired in later steps.
+        _ => {}
+    }
+
+    app.clamp_scroll(body_height);
+    Ok(Outcome::Continue)
+}
+
+/// Stage the current hunk, then mark it staged. No-op on an empty app.
+fn stage_current<A: VerdictApply>(app: &mut App, apply: &A) -> Result<()> {
+    let (fi, hi) = (app.cur_file, app.cur_hunk);
+    let Some(file) = app.files.get(fi) else {
+        return Ok(());
+    };
+    let Some(hunk) = file.hunks.get(hi) else {
+        return Ok(());
+    };
+    apply.stage_hunk(file, hunk)?;
+    app.files[fi].hunks[hi].verdict = Verdict::Staged;
+    Ok(())
+}
+
+/// Set the current hunk's verdict (no git effect). No-op on an empty app.
+fn set_current(app: &mut App, verdict: Verdict) {
+    if let Some(hunk) = app.current_hunk_mut() {
+        hunk.verdict = verdict;
+    }
+}
+
+/// Stage every still-pending hunk in the current file.
+fn stage_remaining<A: VerdictApply>(app: &mut App, apply: &A) -> Result<()> {
+    let fi = app.cur_file;
+    let Some(file) = app.files.get(fi) else {
+        return Ok(());
+    };
+    let pending: Vec<usize> = file
+        .hunks
+        .iter()
+        .enumerate()
+        .filter(|(_, h)| h.verdict.is_pending())
+        .map(|(i, _)| i)
+        .collect();
+    for hi in pending {
+        apply.stage_hunk(&app.files[fi], &app.files[fi].hunks[hi])?;
+        app.files[fi].hunks[hi].verdict = Verdict::Staged;
+    }
+    Ok(())
+}
+
+/// Skip every still-pending hunk in the current file.
+fn skip_remaining(app: &mut App) {
+    if let Some(file) = app.files.get_mut(app.cur_file) {
+        for hunk in &mut file.hunks {
+            if hunk.verdict.is_pending() {
+                hunk.verdict = Verdict::Skipped;
+            }
+        }
+    }
+}
+
+/// Move to the next file (clamped), resetting to its first hunk.
+fn advance_file(app: &mut App) {
+    let next = app.cur_file + 1;
+    app.goto_file(next);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{DiffRow, FileEntry, FileStatus, Hunk};
+    use std::cell::RefCell;
+
+    /// Records verdict calls; can be made to fail to test error propagation.
+    struct FakeApply {
+        staged: RefCell<usize>,
+        discarded_hunks: RefCell<usize>,
+        discarded_files: RefCell<usize>,
+        fail: bool,
+    }
+
+    impl FakeApply {
+        fn new() -> Self {
+            Self {
+                staged: RefCell::new(0),
+                discarded_hunks: RefCell::new(0),
+                discarded_files: RefCell::new(0),
+                fail: false,
+            }
+        }
+        fn failing() -> Self {
+            Self {
+                fail: true,
+                ..Self::new()
+            }
+        }
+        fn staged(&self) -> usize {
+            *self.staged.borrow()
+        }
+    }
+
+    impl VerdictApply for FakeApply {
+        fn stage_hunk(&self, _f: &FileEntry, _h: &Hunk) -> Result<()> {
+            *self.staged.borrow_mut() += 1;
+            if self.fail {
+                anyhow::bail!("stage failed");
+            }
+            Ok(())
+        }
+        fn discard_hunk(&self, _f: &FileEntry, _h: &Hunk) -> Result<()> {
+            *self.discarded_hunks.borrow_mut() += 1;
+            Ok(())
+        }
+        fn discard_file(&self, _f: &FileEntry) -> Result<()> {
+            *self.discarded_files.borrow_mut() += 1;
+            Ok(())
+        }
+    }
+
+    fn key(c: char) -> KeyEvent {
+        KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE)
+    }
+    fn ctrl(c: char) -> KeyEvent {
+        KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL)
+    }
+    fn code(c: KeyCode) -> KeyEvent {
+        KeyEvent::new(c, KeyModifiers::NONE)
+    }
+
+    fn many_rows(n: u32) -> Vec<DiffRow> {
+        (0..n).map(|i| DiffRow::context(i + 1, i + 1, "x")).collect()
+    }
+
+    fn app_two_files() -> App {
+        let f0 = FileEntry::new(
+            "a.txt",
+            FileStatus::Modified,
+            vec![
+                Hunk::new(1, 1, many_rows(40), "p0"),
+                Hunk::new(50, 50, many_rows(5), "p1"),
+            ],
+        );
+        let f1 = FileEntry::new(
+            "b.txt",
+            FileStatus::Modified,
+            vec![Hunk::new(1, 1, many_rows(5), "p2")],
+        );
+        App::new(vec![f0, f1])
+    }
+
+    fn run_key(app: &mut App, k: KeyEvent) -> Outcome {
+        dispatch(app, &FakeApply::new(), k, 20).unwrap()
+    }
+
+    #[test]
+    fn release_events_are_ignored() {
+        let mut app = app_two_files();
+        let release = KeyEvent::new_with_kind(KeyCode::Char('q'), KeyModifiers::NONE, KeyEventKind::Release);
+        assert_eq!(run_key(&mut app, release), Outcome::Continue);
+    }
+
+    #[test]
+    fn vertical_scroll_keys_move_and_clamp() {
+        let mut app = app_two_files(); // file 0 has 45 rows
+        run_key(&mut app, key('j'));
+        assert_eq!(app.scroll, 1);
+        run_key(&mut app, code(KeyCode::Down));
+        assert_eq!(app.scroll, 2);
+        run_key(&mut app, key('k'));
+        assert_eq!(app.scroll, 1);
+        // k at top saturates at 0.
+        run_key(&mut app, key('k'));
+        run_key(&mut app, code(KeyCode::Up));
+        assert_eq!(app.scroll, 0);
+    }
+
+    #[test]
+    fn half_page_and_jump_keys() {
+        let mut app = app_two_files(); // 45 rows, body 20 → half 10, max_scroll 25
+        run_key(&mut app, ctrl('d'));
+        assert_eq!(app.scroll, 10);
+        run_key(&mut app, key(' '));
+        assert_eq!(app.scroll, 20);
+        run_key(&mut app, ctrl('u'));
+        assert_eq!(app.scroll, 10);
+        run_key(&mut app, key('b'));
+        assert_eq!(app.scroll, 0);
+        run_key(&mut app, key('G'));
+        assert_eq!(app.scroll, 25); // clamped to max
+        run_key(&mut app, key('g'));
+        assert_eq!(app.scroll, 0);
+        run_key(&mut app, code(KeyCode::End));
+        assert_eq!(app.scroll, 25);
+        run_key(&mut app, code(KeyCode::Home));
+        assert_eq!(app.scroll, 0);
+    }
+
+    #[test]
+    fn hunk_navigation() {
+        let mut app = app_two_files();
+        run_key(&mut app, key('J'));
+        assert_eq!(app.cur_hunk, 1);
+        // Hunk 1 starts at row 40, but scroll clamps to max (45 rows − 20 body)
+        // so the last screenful stays full; the hunk is still on screen.
+        assert_eq!(app.scroll, 25);
+        run_key(&mut app, key('K'));
+        assert_eq!(app.cur_hunk, 0);
+    }
+
+    #[test]
+    fn file_navigation() {
+        let mut app = app_two_files();
+        run_key(&mut app, key('l'));
+        assert_eq!(app.cur_file, 1);
+        run_key(&mut app, key('h'));
+        assert_eq!(app.cur_file, 0);
+        run_key(&mut app, code(KeyCode::Right));
+        assert_eq!(app.cur_file, 1);
+        run_key(&mut app, code(KeyCode::Left));
+        assert_eq!(app.cur_file, 0);
+    }
+
+    #[test]
+    fn stage_hunk_verdict_applies_and_advances() {
+        let mut app = app_two_files();
+        let apply = FakeApply::new();
+        dispatch(&mut app, &apply, key('y'), 20).unwrap();
+        assert_eq!(apply.staged(), 1);
+        assert_eq!(app.files[0].hunks[0].verdict, Verdict::Staged);
+        // Advanced to the next pending hunk (file 0, hunk 1).
+        assert_eq!(app.cur_hunk, 1);
+    }
+
+    #[test]
+    fn skip_hunk_verdict_advances_without_git() {
+        let mut app = app_two_files();
+        let apply = FakeApply::new();
+        dispatch(&mut app, &apply, key('n'), 20).unwrap();
+        assert_eq!(apply.staged(), 0);
+        assert_eq!(app.files[0].hunks[0].verdict, Verdict::Skipped);
+        assert_eq!(app.cur_hunk, 1);
+    }
+
+    #[test]
+    fn stage_all_remaining_in_file_then_advance_file() {
+        let mut app = app_two_files();
+        let apply = FakeApply::new();
+        dispatch(&mut app, &apply, key('Y'), 20).unwrap();
+        assert_eq!(apply.staged(), 2); // both hunks of file 0
+        assert!(app.files[0].hunks.iter().all(|h| h.verdict == Verdict::Staged));
+        assert_eq!(app.cur_file, 1);
+    }
+
+    #[test]
+    fn skip_all_remaining_in_file_then_advance_file() {
+        let mut app = app_two_files();
+        let apply = FakeApply::new();
+        dispatch(&mut app, &apply, key('N'), 20).unwrap();
+        assert!(app.files[0].hunks.iter().all(|h| h.verdict == Verdict::Skipped));
+        assert_eq!(app.cur_file, 1);
+    }
+
+    #[test]
+    fn quit_key_returns_quit() {
+        let mut app = app_two_files();
+        assert_eq!(run_key(&mut app, key('q')), Outcome::Quit);
+    }
+
+    #[test]
+    fn unhandled_key_continues() {
+        let mut app = app_two_files();
+        assert_eq!(run_key(&mut app, key('z')), Outcome::Continue);
+    }
+
+    #[test]
+    fn verdicts_on_empty_app_are_no_ops() {
+        let mut app = App::new(vec![]);
+        let apply = FakeApply::new();
+        // Exercises the empty-path guards in every verdict helper.
+        dispatch(&mut app, &apply, key('y'), 20).unwrap();
+        dispatch(&mut app, &apply, key('n'), 20).unwrap();
+        dispatch(&mut app, &apply, key('Y'), 20).unwrap();
+        dispatch(&mut app, &apply, key('N'), 20).unwrap();
+        assert_eq!(apply.staged(), 0);
+    }
+
+    #[test]
+    fn verdict_on_file_with_no_hunks_is_a_no_op() {
+        let mut app = App::new(vec![FileEntry::new("e.txt", FileStatus::Untracked, vec![])]);
+        let apply = FakeApply::new();
+        dispatch(&mut app, &apply, key('y'), 20).unwrap();
+        assert_eq!(apply.staged(), 0);
+    }
+
+    #[test]
+    fn stage_error_propagates() {
+        let mut app = app_two_files();
+        let apply = FakeApply::failing();
+        let err = dispatch(&mut app, &apply, key('y'), 20).unwrap_err();
+        assert_eq!(err.to_string(), "stage failed");
+    }
+
+    #[test]
+    fn fake_apply_records_discards() {
+        let f = FileEntry::new("x.txt", FileStatus::Modified, vec![]);
+        let h = Hunk::new(1, 1, vec![], "p");
+        let a = FakeApply::new();
+        a.discard_hunk(&f, &h).unwrap();
+        a.discard_file(&f).unwrap();
+        assert_eq!(*a.discarded_hunks.borrow(), 1);
+        assert_eq!(*a.discarded_files.borrow(), 1);
+    }
+
+    #[test]
+    fn outcome_derives() {
+        let a = Outcome::Quit;
+        assert_eq!(a, Outcome::Quit);
+        assert_ne!(Outcome::Quit, Outcome::Continue);
+        assert!(!format!("{a:?}").is_empty());
+    }
+}

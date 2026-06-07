@@ -5,7 +5,7 @@
 mod support;
 
 use support::Scratch;
-use triage::git::Repo;
+use triage::git::{Repo, VerdictApply};
 use triage::model::FileStatus;
 
 // 16 lines so two edits (lines 2 and 14) sit in separate hunks under the
