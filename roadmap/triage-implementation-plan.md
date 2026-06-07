@@ -345,3 +345,26 @@ index in the decided state and exits cleanly; `README.md` keymap matches
 
 **Out of scope / unchanged:** `roadmap/*.md` (specs), `.claude/` config — no
 `apps/docs` / OpenAPI surface exists for this CLI (see Architecture Overview).
+
+-----
+
+## Progress Log
+
+---
+**Progress Update — Step 1** (2026-06-07)
+
+✅ Completed
+- Crate scaffold: `Cargo.toml` (lib + bin split), `src/lib.rs`, `src/main.rs`, `.gitignore`.
+- CI workflow `.github/workflows/ci.yml`: build → clippy `-D warnings` → `cargo llvm-cov` gate at 100% lines/functions/regions, with `src/main.rs` excluded.
+- Coverage tooling installed locally (`cargo-llvm-cov` 0.6.16 + `llvm-tools-preview`).
+- Dependencies resolved and building: ratatui 0.29, crossterm 0.28, git2 0.19 (default-features off → no openssl/libssh2), syntect 5.3 (default-fancy → pure-Rust regex, no oniguruma C dep), similar 2.7, anyhow; dev: tempfile, insta.
+
+📝 Important notes:
+- **Deviation:** an empty crate cannot satisfy `--fail-under` (zero regions makes the gate exit 1, not pass). Added a real, tested `version()` helper to `lib.rs` so coverage is well-defined at 100%. `version()` is forward-useful — Step 13 wires it into `--version`/`--help`.
+- `git2` default features disabled deliberately; if any later step needs network git (it should not, per spec), this must be revisited.
+- `syntect` uses `default-fancy` to avoid the C oniguruma build; confirm grammar/theme loading still works when Step 11 lands.
+
+🔍 Considerations for next steps:
+- Gate command for local runs: `cargo llvm-cov --ignore-filename-regex 'src/main\.rs' --fail-under-lines 100 --fail-under-functions 100 --fail-under-regions 100`.
+- Step 2 (`model.rs`) is the frozen contract — get the type shapes right before the git/render/event clusters build on them.
+---
