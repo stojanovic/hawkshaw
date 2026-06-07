@@ -79,6 +79,30 @@ impl Scratch {
             .commit(Some("HEAD"), &sig, &sig, message, &tree, &parent_refs)
             .expect("commit");
     }
+
+    /// Read a working-tree file, or `None` if it is absent.
+    pub fn worktree(&self, rel: &str) -> Option<String> {
+        fs::read_to_string(self.abs(rel)).ok()
+    }
+
+    /// Whether a working-tree file exists.
+    pub fn exists(&self, rel: &str) -> bool {
+        self.abs(rel).exists()
+    }
+
+    /// The staged (index) content of a path, reading the on-disk index fresh.
+    pub fn index_content(&self, rel: &str) -> Option<String> {
+        let mut index = self.repo.index().expect("index");
+        index.read(true).expect("reload index");
+        let entry = index.get_path(Path::new(rel), 0)?;
+        let blob = self.repo.find_blob(entry.id).expect("blob");
+        Some(String::from_utf8_lossy(blob.content()).into_owned())
+    }
+
+    /// Whether the index has an entry for the path (i.e. it is tracked/staged).
+    pub fn index_has(&self, rel: &str) -> bool {
+        self.index_content(rel).is_some()
+    }
 }
 
 impl Default for Scratch {

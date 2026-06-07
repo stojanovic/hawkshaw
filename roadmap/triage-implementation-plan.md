@@ -426,3 +426,22 @@ index in the decided state and exits cleanly; `README.md` keymap matches
 - Reuse `tests/support/Scratch`; may need helpers to read index/worktree state for assertions.
 - Watch the no-newline case in apply — `raw_patch` includes the "\ No newline" marker.
 ---
+
+---
+**Progress Update — Step 5** (2026-06-07) — HIGHEST-RISK AREA
+
+✅ Completed
+- `src/git/apply.rs`: `stage_hunk` / `discard_hunk` / `discard_file` across Modified/Untracked/Deleted, plus helpers (`forward_patch`, `reverse_patch`, `reverse_hunk_header`, `apply`, `add_path`, `remove_path`, `delete_file`, `restore_from_head`). Wired onto `Repo`.
+- `tests/git_apply.rs`: 10 integration tests asserting BOTH index and worktree state, incl. **sequential multi-hunk staging with line-number offset shifts** (the stress case). All green; src gate: lines/functions 100%, regions ≥90%.
+
+📝 Important notes / decisions:
+- **Patch format:** libgit2's `Diff::from_buffer` rejects a hunk unless the patch includes the `diff --git a/… b/…` header line before `---/+++` (error: "invalid hunk header outside patch"). Both `forward_patch` and `reverse_patch` now emit it.
+- **Staging applies to `ApplyLocation::Index` only** → working tree provably untouched (asserted). Discarding a modified hunk reverse-applies to `ApplyLocation::WorkDir`.
+- **Reverse patch built by hand** (`reverse_patch`/`reverse_hunk_header`): swap `+`/`-` and the hunk-header ranges; context and "\ No newline" markers pass through. libgit2 has no reverse-apply flag.
+- **Deleted files:** `stage_hunk` → `index.remove_path` (stage the deletion); `discard_*` → `checkout_head` (restore). **Untracked:** `stage_hunk` → `index.add_path`; `discard_*` → delete the file.
+- **Offset handling confirmed:** staging hunk 0 (which inserts lines) then hunk 1 against the already-modified index works — libgit2 apply matches by context. This was the spec's flagged worry; it holds.
+- Test-data gotcha recorded: edits must be >2×context apart or git merges them into one hunk (first fixture had 1 hunk, not 2).
+
+🔍 Considerations for next steps:
+- The undo step (Step 9) will need to reverse these effects: unstage a staged hunk, re-stage a discarded one, etc. Note discards are destructive — undo of a discard may be out of scope / single-level.
+- Step 6 (diff pairing) is next: enrich adjacent Removed+Added runs into Modified rows with intra-line spans; it modifies how rows are built (currently raw passthrough from `parse_patch`).
