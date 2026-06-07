@@ -515,3 +515,18 @@ index in the decided state and exits cleanly; `README.md` keymap matches
 
 🔍 Considerations for next steps:
 - Step 10 replaces `unified_line` with side-by-side rendering (dual gutters, soft-wrap) reusing the `visible_lines` virtualization scaffold; Modified-row spans are ready for Step 11's intra-line emphasis.
+
+---
+**Progress Update — Step 10** (2026-06-07)
+
+✅ Completed
+- `src/render/side.rs`: `row_lines` renders a FlatRow side-by-side — cursor bar, dual line-number gutters, old/new columns with kind tint, soft-wrap into char-chunks with blank-gutter continuation lines. Helpers `column_width`/`wrap`/`pad`/`gutter`. 100% all metrics.
+- `src/render/body.rs`: rewired to side-by-side; `visible_lines` now accumulates wrapped lines from the scroll position until the viewport fills (then truncates), keeping virtualization bounded even when rows wrap.
+
+📝 Important notes / decisions:
+- **Soft-wrap implemented** (the spec's leaning default), with blank gutters on continuation lines and the cursor bar only on a row's first line.
+- Virtualization model updated: the scroll unit stays a FlatRow, but the window fills by *wrapped line count*, so a bottom row may clip mid-wrap (acceptable; rare at ≥120 cols).
+- Modified rows show old (red) | new (green); their intra-line spans are carried through ready for Step 11 emphasis.
+
+🔍 Considerations for next steps:
+- Step 11 layers syntect base highlighting under the kind tint and the intra-line span emphasis on top, with a lazy per-file cache. It will modify `side.rs` (apply highlight before tint/spans) and add `render/highlight.rs`.

@@ -2,6 +2,7 @@
 //! (help / confirm) and the side-by-side body are layered in by later steps.
 
 mod body;
+mod side;
 
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
