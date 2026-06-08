@@ -23,7 +23,8 @@ git2 = { version = "0.19", default-features = false }
 # default-fancy: pure-Rust fancy-regex engine, avoids the oniguruma C dependency.
 syntect = { version = "5.2", default-features = false, features = ["default-fancy"] }
 # Extra syntect syntaxes covering languages syntect ships without — notably
-# TypeScript/TSX, JSX, and modern Node.js extensions (.mjs/.cjs).
+# TypeScript/TSX (JSX and .mjs/.cjs are then aliased onto syntect's JavaScript
+# in `render::highlight::alias_extension`).
 two-face = { version = "0.5", default-features = false, features = ["syntect-fancy"] }
 similar = "2.6"
 anyhow = "1"

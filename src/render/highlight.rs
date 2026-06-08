@@ -13,8 +13,9 @@ use syntect::parsing::{Scope, SyntaxSet};
 use crate::theme;
 
 /// Map extensions syntect (even with `two-face`'s extras) doesn't recognise to
-/// a sibling syntax — keeping JSX and modern Node.js extensions highlighted as
-/// JavaScript.
+/// a sibling syntax: Node.js (`.mjs`, `.cjs`) and JSX (`.jsx`) → JavaScript,
+/// TypeScript Node module variants (`.mts`, `.cts`) → TypeScript, and JSON
+/// dialects (`jsonc`, `json5`) → JSON.
 fn alias_extension(ext: &str) -> &str {
     match ext {
         "mjs" | "cjs" | "jsx" => "js",
@@ -111,51 +112,25 @@ mod tests {
     }
 
     #[test]
-    fn highlights_the_supported_languages() {
+    fn highlights_extensions_this_module_is_responsible_for() {
+        // Scope: extensions whose support is added by this module — TypeScript
+        // and TSX (gained by switching to `two-face`'s syntax pack) and the
+        // aliases mapped in `alias_extension`. A Rust baseline guards the
+        // shared highlighting path. Coverage of unrelated syntaxes that just
+        // happen to be in syntect/two-face's pack is intentionally not tested
+        // here — that would couple this test to dependency contents.
         let h = Highlighter::new();
-        // syntect's default pack covers Rust, Python, JavaScript, CSS, JSON,
-        // YAML, TOML, Markdown, HTML, Bash, Go, Java, C/C++, Ruby, SQL, etc.
-        // `two-face` adds TypeScript/TSX, SCSS, Dockerfile, GraphQL, Vue,
-        // Svelte, Protobuf, Terraform, Kotlin, Swift, Zig, Dart, Elixir and
-        // more. The remaining extensions are aliased to a sibling syntax so
-        // Node.js (.mjs/.cjs), JSX, and JSON-with-comments still highlight.
         for (ext, line) in [
             ("rs", "let x = 1;"),
-            ("py", "x = 1"),
-            ("js", "const x = 1;"),
+            ("ts", "const x: number = 1;"),
+            ("tsx", "const x: JSX.Element = <div/>;"),
             ("mjs", "export const x = 1;"),
             ("cjs", "module.exports = 1;"),
             ("jsx", "const x = <div/>;"),
-            ("ts", "const x: number = 1;"),
-            ("tsx", "const x: JSX.Element = <div/>;"),
-            ("css", ".a { color: red; }"),
-            ("scss", "$c: red; .a { color: $c; }"),
-            ("json", "{ \"a\": 1 }"),
+            ("mts", "export const x: number = 1;"),
+            ("cts", "export const x: number = 1;"),
             ("jsonc", "{ \"a\": 1 } // note"),
-            ("yaml", "a: 1"),
-            ("yml", "a: 1"),
-            ("toml", "a = 1"),
-            ("md", "# heading"),
-            ("html", "<div class=\"a\">x</div>"),
-            ("xml", "<a b=\"c\"/>"),
-            ("sh", "echo hi"),
-            ("bash", "echo hi"),
-            ("go", "package main"),
-            ("java", "class A {}"),
-            ("c", "int main(void){return 0;}"),
-            ("cpp", "int main(){return 0;}"),
-            ("rb", "def a; end"),
-            ("sql", "SELECT 1;"),
-            ("kt", "fun a() {}"),
-            ("swift", "let x = 1"),
-            ("graphql", "type A { id: ID! }"),
-            ("vue", "<template><div/></template>"),
-            ("svelte", "<script>let x = 1;</script>"),
-            ("proto", "message A { int32 id = 1; }"),
-            ("tf", "resource \"a\" \"b\" {}"),
-            ("lua", "local a = 1"),
-            ("dart", "void main() {}"),
-            ("ex", "defmodule A do end"),
+            ("json5", "{ a: 1 }"),
         ] {
             let colors = h.char_colors(ext, line);
             assert_eq!(colors.len(), line.chars().count(), "{ext} length");
