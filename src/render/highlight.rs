@@ -59,10 +59,7 @@ impl Highlighter {
     /// dimmed to [`theme::COMMENT`] so it recedes behind the code it annotates.
     pub fn char_colors(&self, ext: &str, line: &str) -> Vec<Option<Color>> {
         let char_count = line.chars().count();
-        let Some(syntax) = self
-            .syntaxes
-            .find_syntax_by_extension(alias_extension(ext))
-        else {
+        let Some(syntax) = self.syntaxes.find_syntax_by_extension(alias_extension(ext)) else {
             return vec![None; char_count];
         };
         let mut highlighter = HighlightLines::new(syntax, &self.theme);
