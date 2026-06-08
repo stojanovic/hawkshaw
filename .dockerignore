@@ -1,0 +1,9 @@
+# Keep the build context small and the cache stable.
+target
+.git
+.github
+roadmap
+README.md
+*.md
+.dockerignore
+Dockerfile
