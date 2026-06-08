@@ -38,16 +38,13 @@ pub fn run<B: Backend, E: EventSource>(
         terminal.draw(|frame| render(frame, app, &highlighter))?;
         // Body height = total minus the one-line header and footer.
         let body_height = terminal.size()?.height.saturating_sub(2) as usize;
-        match events.next_event()? {
-            // Resize re-renders on the next iteration; nothing else to do.
-            Event::Resize(_, _) => continue,
-            Event::Key(key) => {
-                if dispatch(app, apply, key, body_height)? == Outcome::Quit {
-                    break;
-                }
-            }
-            // Mouse, focus, paste — ignored in v1.
-            _ => {}
+        let quit = match events.next_event()? {
+            Event::Key(key) => dispatch(app, apply, key, body_height)? == Outcome::Quit,
+            // Resize re-renders on the next iteration; mouse/focus/paste ignored.
+            _ => false,
+        };
+        if quit {
+            break;
         }
     }
     Ok(())
