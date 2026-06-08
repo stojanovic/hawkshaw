@@ -111,6 +111,30 @@ impl Default for Scratch {
     }
 }
 
+/// A clipboard sink for end-to-end tests: records each copied payload.
+pub struct TestClipboard {
+    pub copies: Vec<String>,
+}
+
+impl TestClipboard {
+    pub fn new() -> TestClipboard {
+        TestClipboard { copies: Vec::new() }
+    }
+}
+
+impl Default for TestClipboard {
+    fn default() -> Self {
+        TestClipboard::new()
+    }
+}
+
+impl hawkshaw::clip::Clipboard for TestClipboard {
+    fn copy(&mut self, text: &str) -> anyhow::Result<()> {
+        self.copies.push(text.to_string());
+        Ok(())
+    }
+}
+
 /// Convenience: the relative paths of a snapshot's entries.
 pub fn paths_of(entries: &[hawkshaw::model::FileEntry]) -> Vec<String> {
     entries

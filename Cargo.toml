@@ -28,6 +28,8 @@ anyhow = "1"
 [dev-dependencies]
 tempfile = "3"
 insta = "1"
+# Lets integration tests name the `clip::Clipboard` return type (anyhow::Result).
+anyhow = "1"
 
 [profile.test]
 # Faster scratch-repo integration tests without sacrificing debuggability.

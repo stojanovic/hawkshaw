@@ -20,6 +20,7 @@ const HELP: &[&str] = &[
     "  Y / N        stage / skip whole file",
     "  dd / DD      discard hunk / file   (confirm)",
     "  u            undo last verdict",
+    "  c            copy file + hunk to clipboard",
     "",
     "  r            refresh        ?   this help        q   quit",
 ];

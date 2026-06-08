@@ -312,6 +312,10 @@ pub struct App {
     pub undo_stack: Vec<UndoEntry>,
     /// First key of a pending two-key chord (`d`/`D` for `dd`/`DD`).
     pub armed: Option<char>,
+    /// Text awaiting a copy to the clipboard, drained by the event loop.
+    pub pending_copy: Option<String>,
+    /// A transient one-line confirmation shown in the footer until the next key.
+    pub flash: Option<String>,
 }
 
 impl App {
@@ -328,6 +332,8 @@ impl App {
             view: ViewMode::Split,
             undo_stack: Vec::new(),
             armed: None,
+            pending_copy: None,
+            flash: None,
         }
     }
 

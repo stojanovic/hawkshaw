@@ -55,12 +55,19 @@ hawkshaw --version
 | `dd` | discard the current hunk (confirm) |
 | `DD` | discard the whole file → HEAD (confirm) |
 | `u` | undo the last verdict |
+| `c` | copy the file path + current hunk (as a diff) to the clipboard |
 | `r` | refresh (re-read git status) |
 | `?` | help overlay |
 | `q` | quit (warns if hunks are undecided) |
 
 Discards are destructive and always confirm first; for an untracked file,
 discard deletes the file.
+
+`c` copies the current file path followed by its hunk as a unified diff —
+handy for pasting into an AI assistant to ask about the change. It uses the
+OSC 52 terminal escape, so it sets the system clipboard even over SSH, on
+terminals that support it (iTerm2, kitty, WezTerm, Alacritty, foot, and tmux
+with `set-clipboard on`).
 
 ## Presentation
 
