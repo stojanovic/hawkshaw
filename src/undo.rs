@@ -53,7 +53,9 @@ fn push(
 
 /// Reverse the most recent recorded verdict. No-op with an empty stack.
 pub fn undo_last(app: &mut App, apply: &dyn VerdictApply) -> Result<()> {
-    let Some(entry) = app.undo_stack.pop() else {
+    // Peek, not pop: if the git reversal fails, the entry stays on the stack so
+    // the undo remains retryable and the stack keeps matching reality.
+    let Some(entry) = app.undo_stack.last().copied() else {
         return Ok(());
     };
     if entry.effect == UndoEffect::Unstage {
@@ -61,6 +63,7 @@ pub fn undo_last(app: &mut App, apply: &dyn VerdictApply) -> Result<()> {
         let hunk = &file.hunks[entry.hunk_idx];
         apply.unstage_hunk(file, hunk)?;
     }
+    app.undo_stack.pop();
     app.files[entry.file_idx].hunks[entry.hunk_idx].verdict = entry.prev_verdict;
     // Return the cursor to the restored hunk so the undo is visible.
     app.cur_file = entry.file_idx;
@@ -197,5 +200,8 @@ mod tests {
         };
         let err = undo_last(&mut app, &apply).unwrap_err();
         assert_eq!(err.to_string(), "unstage failed");
+        // The entry is kept so the undo can be retried; verdict is unchanged.
+        assert_eq!(app.undo_stack.len(), 1);
+        assert_eq!(app.files[0].hunks[0].verdict, Verdict::Staged);
     }
 }

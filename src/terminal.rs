@@ -37,14 +37,14 @@ impl<C: TerminalControl> TerminalGuard<C> {
     }
 
     /// Leave now and mark inactive so `Drop` will not leave a second time.
-    /// Idempotent: calling again after a successful leave is a no-op.
+    /// Idempotent: calling again after a successful leave is a no-op. If the
+    /// leave fails, the guard stays active so `Drop` makes a best-effort retry.
     pub fn leave(&mut self) -> io::Result<()> {
         if self.active {
+            self.control.leave()?;
             self.active = false;
-            self.control.leave()
-        } else {
-            Ok(())
         }
+        Ok(())
     }
 }
 
