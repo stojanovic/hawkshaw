@@ -1,20 +1,19 @@
-//! Side-by-side row rendering: dual line-number gutters, old/new columns, soft
-//! wrap, syntax highlighting, and intra-line change emphasis (pseudocode §4).
+//! Side-by-side (split) row rendering: dual line-number gutters, old/new
+//! columns separated by a rule, soft wrap, syntax highlighting, and intra-line
+//! change emphasis (pseudocode §4).
 //!
 //! One [`FlatRow`] becomes one *or more* visual [`Line`]s (when a column wraps).
-//! Per character, the colour is the syntect highlight (on context rows) or the
-//! change tint (on added/removed/modified rows); characters inside a
-//! [`Span`](crate::model::Span) of a modified row are emphasised.
+//! The per-column styling — syntax colour on context rows, a change tint or
+//! (for the focused hunk) a colour band on changed rows — is handled by
+//! [`super::cell`]; this module only lays the two columns out side by side.
 
-use ratatui::style::{Color, Modifier, Style};
+use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
+use super::cell;
 use super::highlight::Highlighter;
-use crate::model::{FlatRow, RowKind, Span as ChangeSpan};
+use crate::model::FlatRow;
 use crate::theme;
-
-/// The minimum line-number gutter width (in digits).
-pub const MIN_GUTTER: usize = 4;
 
 /// Horizontal overhead for a given gutter width: cursor bar (1) + two
 /// `gutter_w`-digit gutters each with a trailing space + " │ " (3).
@@ -38,17 +37,11 @@ pub fn row_lines(
     gutter_w: usize,
 ) -> Vec<Line<'static>> {
     let row = fr.row;
-    // Old/new change tint, or `None` to use syntax colours (context rows).
-    let (old_tint, new_tint) = match row.kind {
-        RowKind::Context => (None, None),
-        RowKind::Added => (None, Some(theme::ADDED)),
-        RowKind::Removed => (Some(theme::REMOVED), None),
-        RowKind::Modified => (Some(theme::REMOVED), Some(theme::ADDED)),
-    };
+    let (old_tint, new_tint) = cell::row_tints(row.kind, on_cursor_hunk);
 
     let old_text = row.old_text.as_deref().unwrap_or("");
     let new_text = row.new_text.as_deref().unwrap_or("");
-    let old_cells = cell_lines(
+    let old_cells = cell::cell_lines(
         old_text,
         old_tint,
         &row.old_spans,
@@ -56,7 +49,7 @@ pub fn row_lines(
         ext,
         col_width,
     );
-    let new_cells = cell_lines(
+    let new_cells = cell::cell_lines(
         new_text,
         new_tint,
         &row.new_spans,
@@ -66,140 +59,53 @@ pub fn row_lines(
     );
 
     let line_count = old_cells.len().max(new_cells.len());
-    let blank = blank_cell(col_width);
+    // Continuation/filler lines for the shorter column keep that side's band.
+    let old_blank = cell::blank_cell(col_width, old_tint.bg);
+    let new_blank = cell::blank_cell(col_width, new_tint.bg);
     let mut lines = Vec::with_capacity(line_count);
     for i in 0..line_count {
         let first = i == 0;
         let cursor = if on_cursor_hunk && first { "▌" } else { " " };
         let old_gutter = if first {
-            gutter(row.old_lineno, gutter_w)
+            cell::gutter(row.old_lineno, gutter_w)
         } else {
-            blank_gutter(gutter_w)
+            cell::blank_gutter(gutter_w)
         };
         let new_gutter = if first {
-            gutter(row.new_lineno, gutter_w)
+            cell::gutter(row.new_lineno, gutter_w)
         } else {
-            blank_gutter(gutter_w)
+            cell::blank_gutter(gutter_w)
         };
 
         let mut spans = vec![
             Span::styled(cursor.to_string(), Style::default().fg(theme::CURSOR)),
-            Span::styled(old_gutter, gutter_style()),
+            Span::styled(old_gutter, cell::gutter_style()),
         ];
-        spans.extend(old_cells.get(i).cloned().unwrap_or_else(|| blank.clone()));
-        spans.push(Span::styled(" │ ".to_string(), gutter_style()));
-        spans.push(Span::styled(new_gutter, gutter_style()));
-        spans.extend(new_cells.get(i).cloned().unwrap_or_else(|| blank.clone()));
+        spans.extend(
+            old_cells
+                .get(i)
+                .cloned()
+                .unwrap_or_else(|| old_blank.clone()),
+        );
+        spans.push(Span::styled(" │ ".to_string(), cell::gutter_style()));
+        spans.push(Span::styled(new_gutter, cell::gutter_style()));
+        spans.extend(
+            new_cells
+                .get(i)
+                .cloned()
+                .unwrap_or_else(|| new_blank.clone()),
+        );
         lines.push(Line::from(spans));
     }
     lines
-}
-
-/// Build the wrapped, styled spans for one text column.
-fn cell_lines(
-    text: &str,
-    tint: Option<Color>,
-    emphasis: &[ChangeSpan],
-    highlighter: &Highlighter,
-    ext: &str,
-    col_width: usize,
-) -> Vec<Vec<Span<'static>>> {
-    let chars: Vec<char> = text.chars().collect();
-    if chars.is_empty() {
-        return vec![blank_cell(col_width)];
-    }
-    // Per-character base colours come from syntax only when there is no tint.
-    let colors = match tint {
-        Some(_) => Vec::new(),
-        None => highlighter.char_colors(ext, text),
-    };
-    let styles: Vec<Style> = (0..chars.len())
-        .map(|i| char_style(i, tint, &colors, emphasis))
-        .collect();
-
-    let width = col_width.max(1);
-    let mut lines = Vec::new();
-    let mut start = 0;
-    while start < chars.len() {
-        let end = (start + width).min(chars.len());
-        lines.push(group_spans(
-            &chars[start..end],
-            &styles[start..end],
-            col_width,
-        ));
-        start = end;
-    }
-    lines
-}
-
-/// Group a chunk's characters into spans of equal style, padded to `col_width`.
-fn group_spans(chars: &[char], styles: &[Style], col_width: usize) -> Vec<Span<'static>> {
-    let mut spans = Vec::new();
-    let mut i = 0;
-    while i < chars.len() {
-        let style = styles[i];
-        let mut text = String::new();
-        while i < chars.len() && styles[i] == style {
-            text.push(chars[i]);
-            i += 1;
-        }
-        spans.push(Span::styled(text, style));
-    }
-    if chars.len() < col_width {
-        spans.push(Span::styled(
-            " ".repeat(col_width - chars.len()),
-            gutter_style(),
-        ));
-    }
-    spans
-}
-
-fn char_style(
-    i: usize,
-    tint: Option<Color>,
-    colors: &[Option<Color>],
-    emphasis: &[ChangeSpan],
-) -> Style {
-    let color = match tint {
-        Some(c) => c,
-        None => colors.get(i).copied().flatten().unwrap_or(theme::CONTEXT),
-    };
-    let mut style = Style::default().fg(color);
-    if in_span(i, emphasis) {
-        style = style.add_modifier(Modifier::BOLD | Modifier::UNDERLINED);
-    }
-    style
-}
-
-fn in_span(i: usize, spans: &[ChangeSpan]) -> bool {
-    spans.iter().any(|s| i >= s.start && i < s.end)
-}
-
-fn blank_cell(col_width: usize) -> Vec<Span<'static>> {
-    vec![Span::styled(" ".repeat(col_width), gutter_style())]
-}
-
-fn gutter_style() -> Style {
-    Style::default().fg(theme::GUTTER)
-}
-
-/// A line-number gutter ("…NNNN "), or blank when the side is absent. Width is
-/// `gutter_w` digits plus a trailing space, sized to the file's largest number.
-fn gutter(lineno: Option<u32>, gutter_w: usize) -> String {
-    match lineno {
-        Some(n) => format!("{n:>gutter_w$} "),
-        None => blank_gutter(gutter_w),
-    }
-}
-
-fn blank_gutter(gutter_w: usize) -> String {
-    " ".repeat(gutter_w + 1)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::model::{DiffRow, Hunk, Span as ModelSpan};
+    use crate::render::cell::MIN_GUTTER;
+    use ratatui::style::Color;
 
     fn render(row: DiffRow, width: usize, cursor: bool) -> Vec<Line<'static>> {
         render_gw(row, width, cursor, MIN_GUTTER)
@@ -216,6 +122,10 @@ mod tests {
 
     fn text(line: &Line) -> String {
         line.spans.iter().map(|s| s.content.as_ref()).collect()
+    }
+
+    fn has_bg(line: &Line, bg: Color) -> bool {
+        line.spans.iter().any(|s| s.style.bg == Some(bg))
     }
 
     #[test]
@@ -280,11 +190,39 @@ mod tests {
         assert!(t.contains("val 1 end"));
         assert!(t.contains("val 2 end"));
         // The emphasised character sits in its own span with a bold modifier.
-        let bold = lines[0]
-            .spans
-            .iter()
-            .any(|s| s.style.add_modifier.contains(Modifier::BOLD));
+        let bold = lines[0].spans.iter().any(|s| {
+            s.style
+                .add_modifier
+                .contains(ratatui::style::Modifier::BOLD)
+        });
         assert!(bold);
+    }
+
+    #[test]
+    fn off_cursor_changed_rows_use_text_colour_not_a_band() {
+        // The non-focused hunk keeps the plain coloured-text look (no bg fill).
+        let lines = render(DiffRow::added(3, "fresh"), 40, false);
+        assert!(!has_bg(&lines[0], theme::ADDED_BG));
+        let lines = render(DiffRow::removed(3, "gone"), 40, false);
+        assert!(!has_bg(&lines[0], theme::REMOVED_BG));
+    }
+
+    #[test]
+    fn focused_hunk_paints_red_and_green_bands() {
+        // Added → green band on the new side; removed → red band on the old.
+        assert!(has_bg(
+            &render(DiffRow::added(3, "fresh"), 40, true)[0],
+            theme::ADDED_BG
+        ));
+        assert!(has_bg(
+            &render(DiffRow::removed(3, "gone"), 40, true)[0],
+            theme::REMOVED_BG
+        ));
+        // A modified row bands both sides at once.
+        let row = DiffRow::modified(2, 2, "old", "new", vec![], vec![]);
+        let line = &render(row, 60, true)[0];
+        assert!(has_bg(line, theme::REMOVED_BG));
+        assert!(has_bg(line, theme::ADDED_BG));
     }
 
     #[test]
@@ -307,6 +245,17 @@ mod tests {
     }
 
     #[test]
+    fn focused_modified_band_extends_to_continuation_lines() {
+        // The new side wraps onto a second line; that filler keeps the green
+        // band so the focused hunk reads as a solid block.
+        let long = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        let lines = render(DiffRow::modified(1, 1, "x", long, vec![], vec![]), 24, true);
+        assert!(lines.len() >= 2);
+        // Old side's continuation filler carries the removed band.
+        assert!(has_bg(&lines[1], theme::REMOVED_BG));
+    }
+
+    #[test]
     fn cursor_bar_only_on_first_wrapped_line() {
         let long = "abcdefghijklmnopqrstuvwxyz0123456789";
         let lines = render(DiffRow::context(1, 1, long), 24, true);
@@ -325,11 +274,5 @@ mod tests {
         };
         let lines = row_lines(&fr, 40, false, &Highlighter::new(), "", MIN_GUTTER);
         assert!(text(&lines[0]).contains("plain text"));
-    }
-
-    #[test]
-    fn gutter_blanks_when_absent() {
-        assert_eq!(gutter(Some(42), MIN_GUTTER), "  42 ");
-        assert_eq!(gutter(None, MIN_GUTTER), "     ");
     }
 }

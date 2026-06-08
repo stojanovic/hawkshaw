@@ -49,6 +49,7 @@ hawkshaw --version
 | `g` / `G`, `Home` / `End` | top / bottom |
 | `J` / `K` | next / previous hunk |
 | `h` / `l`, `←` / `→` | previous / next file |
+| `t` | toggle split / inline (unified) view |
 | `y` / `n` | stage / skip the current hunk |
 | `Y` / `N` | stage / skip every remaining hunk in the file |
 | `dd` | discard the current hunk (confirm) |
@@ -63,7 +64,12 @@ discard deletes the file.
 
 ## Presentation
 
-- **Side-by-side** diff: old (−) left, new (+) right, with changed lines aligned.
+- **Two layouts, one keystroke**: a **side-by-side** split (old − left, new +
+  right, changed lines aligned) and a **unified inline** view (`-`/`+` stacked,
+  one full-width column for narrower terminals). Toggle with `t`.
+- **Focused-hunk highlight**: the hunk you're deciding on is painted as a
+  red/green background band (removed/added), so the change in play stands out
+  from the surrounding diff — which stays in restrained text colour.
 - **Intra-line** word-level highlighting of what actually changed.
 - **Syntax highlighting** (`syntect`) and dual old/new line-number gutters.
 - **Viewport virtualization** — only the visible window is ever rendered, so it

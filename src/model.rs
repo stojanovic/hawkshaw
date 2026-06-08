@@ -239,6 +239,32 @@ pub enum Mode {
     Help,
 }
 
+/// How a diff is laid out: `Split` is the default side-by-side view (old left,
+/// new right); `Inline` is a unified, single-column view (`-`/`+` stacked).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ViewMode {
+    Split,
+    Inline,
+}
+
+impl ViewMode {
+    /// The other view — flips split↔inline for the `t` toggle.
+    pub fn toggled(self) -> ViewMode {
+        match self {
+            ViewMode::Split => ViewMode::Inline,
+            ViewMode::Inline => ViewMode::Split,
+        }
+    }
+
+    /// A short label for the header/status line.
+    pub fn label(self) -> &'static str {
+        match self {
+            ViewMode::Split => "split",
+            ViewMode::Inline => "inline",
+        }
+    }
+}
+
 /// Tally of verdicts across all hunks, for the exit summary and quit check.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct VerdictCounts {
@@ -280,6 +306,8 @@ pub struct App {
     /// Top visible flattened-row within the current file.
     pub scroll: usize,
     pub mode: Mode,
+    /// Split (side-by-side) or inline (unified) diff layout.
+    pub view: ViewMode,
     /// Reversible verdict history (most recent last).
     pub undo_stack: Vec<UndoEntry>,
     /// First key of a pending two-key chord (`d`/`D` for `dd`/`DD`).
@@ -297,9 +325,15 @@ impl App {
             cur_hunk: 0,
             scroll: 0,
             mode: Mode::Review,
+            view: ViewMode::Split,
             undo_stack: Vec::new(),
             armed: None,
         }
+    }
+
+    /// Flip between split and inline diff layouts (the `t` toggle).
+    pub fn toggle_view(&mut self) {
+        self.view = self.view.toggled();
     }
 
     /// The currently focused file, if any (`None` only for an empty app).
@@ -663,6 +697,24 @@ mod tests {
                 discarded: 1
             }
         );
+    }
+
+    #[test]
+    fn view_mode_starts_split_and_toggles() {
+        let mut app = App::new(vec![sample_file()]);
+        assert_eq!(app.view, ViewMode::Split);
+        app.toggle_view();
+        assert_eq!(app.view, ViewMode::Inline);
+        app.toggle_view();
+        assert_eq!(app.view, ViewMode::Split);
+        // The pure helper mirrors the in-place toggle.
+        assert_eq!(ViewMode::Split.toggled(), ViewMode::Inline);
+        assert_eq!(ViewMode::Inline.toggled(), ViewMode::Split);
+        // Labels for the status line.
+        assert_eq!(ViewMode::Split.label(), "split");
+        assert_eq!(ViewMode::Inline.label(), "inline");
+        assert_ne!(ViewMode::Split, ViewMode::Inline);
+        assert!(!format!("{:?}", ViewMode::Inline).is_empty());
     }
 
     #[test]

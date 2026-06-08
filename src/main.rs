@@ -55,9 +55,10 @@ USAGE:
 KEYS (also available in-app via ?):
     j/k scroll   J/K hunk   h/l file   g/G top/bottom   Ctrl-d/u half page
     y/n stage·skip hunk     Y/N whole file     dd/DD discard (confirm)
-    u undo       r refresh  ? help      q quit
+    t split/inline view     u undo   r refresh   ? help   q quit
 
-A wide terminal (>=120 cols) is recommended for the side-by-side view.
+A wide terminal (>=120 cols) is recommended for the side-by-side view; press
+t for a unified inline view that fits narrower terminals.
 ";
 
 fn main() -> anyhow::Result<()> {

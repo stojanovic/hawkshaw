@@ -2,7 +2,9 @@
 //! (help / confirm) and the side-by-side body are layered in by later steps.
 
 mod body;
+mod cell;
 mod highlight;
+mod inline;
 mod overlay;
 mod side;
 
@@ -43,13 +45,14 @@ pub fn render(frame: &mut Frame, app: &App, highlighter: &Highlighter) {
 fn draw_header(frame: &mut Frame, area: Rect, app: &App) {
     let text = match app.current_file() {
         Some(file) => format!(
-            " {}  [{}]   file {}/{}   ·   hunk {}/{}",
+            " {}  [{}]   file {}/{}   ·   hunk {}/{}   ·   {}",
             file.path.display(),
             status_label(file.status),
             app.cur_file + 1,
             app.files.len(),
             app.cur_hunk + 1,
             file.hunks.len().max(1),
+            app.view.label(),
         ),
         None => " hawkshaw — working tree clean".to_string(),
     };
@@ -61,7 +64,7 @@ fn draw_header(frame: &mut Frame, area: Rect, app: &App) {
 }
 
 fn draw_footer(frame: &mut Frame, area: Rect, _app: &App) {
-    let hint = " j/k scroll · J/K hunk · h/l file · y stage · n skip · dd discard · u undo · ? help · q quit";
+    let hint = " j/k scroll · J/K hunk · h/l file · t view · y stage · n skip · dd discard · u undo · ? help · q quit";
     frame.render_widget(
         Paragraph::new(hint).style(Style::default().fg(theme::GUTTER)),
         area,

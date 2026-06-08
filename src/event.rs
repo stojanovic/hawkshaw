@@ -128,6 +128,9 @@ fn review(
             }
         }
 
+        // --- view toggle ---
+        KeyCode::Char('t') => app.toggle_view(),
+
         // --- misc ---
         KeyCode::Char('?') => app.mode = Mode::Help,
         KeyCode::Char('q') => return Ok(try_quit(app)),
@@ -755,6 +758,17 @@ mod tests {
     fn unhandled_key_continues() {
         let mut app = app_two_files();
         assert_eq!(run_key(&mut app, key('z')), Outcome::Continue);
+    }
+
+    #[test]
+    fn view_toggle_key_flips_split_and_inline() {
+        use crate::model::ViewMode;
+        let mut app = app_two_files();
+        assert_eq!(app.view, ViewMode::Split);
+        run_key(&mut app, key('t'));
+        assert_eq!(app.view, ViewMode::Inline);
+        run_key(&mut app, key('t'));
+        assert_eq!(app.view, ViewMode::Split);
     }
 
     #[test]
