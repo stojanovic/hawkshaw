@@ -175,6 +175,21 @@ fn stage_deleted_stages_the_deletion() {
 }
 
 #[test]
+fn resnapshot_rereads_the_working_tree() {
+    let s = modified_repo();
+    let repo = Repo::open(s.path()).unwrap();
+    let snap = repo.resnapshot().unwrap();
+    assert_eq!(snap.len(), 1);
+    assert_eq!(snap[0].status, FileStatus::Modified);
+    // Staging everything, a fresh resnapshot has no unstaged changes left.
+    let file = snap.into_iter().next().unwrap();
+    for hunk in &file.hunks {
+        repo.stage_hunk(&file, hunk).unwrap();
+    }
+    assert!(repo.resnapshot().unwrap().is_empty());
+}
+
+#[test]
 fn unstage_modified_hunk_reverses_the_index() {
     let s = modified_repo();
     let repo = Repo::open(s.path()).unwrap();

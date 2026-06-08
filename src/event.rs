@@ -19,9 +19,9 @@ pub enum Outcome {
 }
 
 /// Handle one key event against the app and the verdict sink.
-pub fn dispatch<A: VerdictApply>(
+pub fn dispatch(
     app: &mut App,
-    apply: &A,
+    apply: &dyn VerdictApply,
     key: KeyEvent,
     body_height: usize,
 ) -> Result<Outcome> {
@@ -40,9 +40,9 @@ pub fn dispatch<A: VerdictApply>(
 }
 
 /// Dispatch in the normal review mode.
-fn review<A: VerdictApply>(
+fn review(
     app: &mut App,
-    apply: &A,
+    apply: &dyn VerdictApply,
     key: KeyEvent,
     body_height: usize,
 ) -> Result<Outcome> {
@@ -80,24 +80,27 @@ fn review<A: VerdictApply>(
             app.goto_file(prev);
         }
 
-        // --- hunk-level verdicts (only when a hunk is focused) ---
+        // --- hunk-level verdicts (only a *pending* hunk can be decided) ---
         KeyCode::Char('y') => {
-            if let Some(prev) = current_verdict(app) {
+            if pending_here(app) {
                 stage_current(app, apply)?;
-                crate::undo::record_stage(app, prev);
+                crate::undo::record_stage(app, Verdict::Pending);
                 app.advance();
             }
         }
         KeyCode::Char('n') => {
-            if let Some(prev) = current_verdict(app) {
+            if pending_here(app) {
                 set_current(app, Verdict::Skipped);
-                crate::undo::record_skip(app, prev);
+                crate::undo::record_skip(app, Verdict::Pending);
                 app.advance();
             }
         }
 
         // --- undo ---
         KeyCode::Char('u') => crate::undo::undo_last(app, apply)?,
+
+        // --- refresh: re-read the working tree ---
+        KeyCode::Char('r') => refresh(app, apply)?,
 
         // --- whole-file verdicts ---
         KeyCode::Char('Y') => {
@@ -112,14 +115,14 @@ fn review<A: VerdictApply>(
         // --- destructive (two-key chord → confirm) ---
         KeyCode::Char('d') => {
             if armed == Some('d') {
-                arm_confirm(app, PendingAction::DiscardHunk);
+                arm_discard_hunk(app);
             } else {
                 app.armed = Some('d');
             }
         }
         KeyCode::Char('D') => {
             if armed == Some('D') {
-                arm_confirm(app, PendingAction::DiscardFile);
+                arm_discard_file(app);
             } else {
                 app.armed = Some('D');
             }
@@ -136,11 +139,33 @@ fn review<A: VerdictApply>(
     Ok(Outcome::Continue)
 }
 
-/// Enter confirm mode for a discard action, but only when there is something to
-/// act on (a focused hunk/file).
-fn arm_confirm(app: &mut App, action: PendingAction) {
-    if app.current_hunk().is_some() {
-        app.mode = Mode::Confirm(action);
+/// Whether the focused hunk is still awaiting a decision.
+fn pending_here(app: &App) -> bool {
+    current_verdict(app).is_some_and(|v| v.is_pending())
+}
+
+/// Re-read the working tree, rebuilding the app. Indices and the undo stack are
+/// reset (they refer to the old snapshot); the file position is kept if valid.
+fn refresh(app: &mut App, apply: &dyn VerdictApply) -> Result<()> {
+    let files = apply.resnapshot()?;
+    let prev_file = app.cur_file;
+    *app = App::new(files);
+    app.goto_file(prev_file);
+    Ok(())
+}
+
+/// Confirm discarding the current hunk — only meaningful for a pending hunk.
+fn arm_discard_hunk(app: &mut App) {
+    if pending_here(app) {
+        app.mode = Mode::Confirm(PendingAction::DiscardHunk);
+    }
+}
+
+/// Confirm discarding the whole current file (allowed regardless of per-hunk
+/// verdicts, and for files with no hunks such as binaries).
+fn arm_discard_file(app: &mut App) {
+    if app.current_file().is_some() {
+        app.mode = Mode::Confirm(PendingAction::DiscardFile);
     }
 }
 
@@ -157,9 +182,9 @@ fn try_quit(app: &mut App) -> Outcome {
 
 /// Handle a key while a confirm prompt is showing. `y` confirms; anything else
 /// cancels back to review.
-fn handle_confirm<A: VerdictApply>(
+fn handle_confirm(
     app: &mut App,
-    apply: &A,
+    apply: &dyn VerdictApply,
     action: PendingAction,
     key: KeyEvent,
 ) -> Result<Outcome> {
@@ -196,20 +221,23 @@ fn handle_help(app: &mut App, key: KeyEvent) {
 
 /// Discard the current hunk in the working tree and mark it discarded. The
 /// confirm path guarantees a focused hunk.
-fn discard_current_hunk<A: VerdictApply>(app: &mut App, apply: &A) -> Result<()> {
+fn discard_current_hunk(app: &mut App, apply: &dyn VerdictApply) -> Result<()> {
     let (fi, hi) = (app.cur_file, app.cur_hunk);
     apply.discard_hunk(&app.files[fi], &app.files[fi].hunks[hi])?;
     app.files[fi].hunks[hi].verdict = Verdict::Discarded;
     Ok(())
 }
 
-/// Discard the whole current file and mark every hunk discarded.
-fn discard_current_file<A: VerdictApply>(app: &mut App, apply: &A) -> Result<()> {
+/// Discard the whole current file and mark every hunk discarded. `discard_file`
+/// restores the file to HEAD (index included), so any earlier stage of this
+/// file is undone in git — drop its now-stale undo entries.
+fn discard_current_file(app: &mut App, apply: &dyn VerdictApply) -> Result<()> {
     let fi = app.cur_file;
     apply.discard_file(&app.files[fi])?;
     for hunk in &mut app.files[fi].hunks {
         hunk.verdict = Verdict::Discarded;
     }
+    app.undo_stack.retain(|entry| entry.file_idx != fi);
     Ok(())
 }
 
@@ -220,7 +248,7 @@ fn current_verdict(app: &App) -> Option<Verdict> {
 
 /// Stage the current hunk, then mark it staged. Callers guarantee a hunk is
 /// focused (the `y` arm guards on [`current_verdict`]).
-fn stage_current<A: VerdictApply>(app: &mut App, apply: &A) -> Result<()> {
+fn stage_current(app: &mut App, apply: &dyn VerdictApply) -> Result<()> {
     let (fi, hi) = (app.cur_file, app.cur_hunk);
     apply.stage_hunk(&app.files[fi], &app.files[fi].hunks[hi])?;
     app.files[fi].hunks[hi].verdict = Verdict::Staged;
@@ -234,7 +262,7 @@ fn set_current(app: &mut App, verdict: Verdict) {
 }
 
 /// Stage every still-pending hunk in the current file.
-fn stage_remaining<A: VerdictApply>(app: &mut App, apply: &A) -> Result<()> {
+fn stage_remaining(app: &mut App, apply: &dyn VerdictApply) -> Result<()> {
     let fi = app.cur_file;
     let Some(file) = app.files.get(fi) else {
         return Ok(());
@@ -249,18 +277,28 @@ fn stage_remaining<A: VerdictApply>(app: &mut App, apply: &A) -> Result<()> {
     for hi in pending {
         apply.stage_hunk(&app.files[fi], &app.files[fi].hunks[hi])?;
         app.files[fi].hunks[hi].verdict = Verdict::Staged;
+        // Each bulk-staged hunk is individually undoable (prev was Pending).
+        crate::undo::record_stage_at(app, fi, hi, Verdict::Pending);
     }
     Ok(())
 }
 
 /// Skip every still-pending hunk in the current file.
 fn skip_remaining(app: &mut App) {
-    if let Some(file) = app.files.get_mut(app.cur_file) {
-        for hunk in &mut file.hunks {
-            if hunk.verdict.is_pending() {
-                hunk.verdict = Verdict::Skipped;
-            }
-        }
+    let fi = app.cur_file;
+    let pending: Vec<usize> = match app.files.get(fi) {
+        Some(file) => file
+            .hunks
+            .iter()
+            .enumerate()
+            .filter(|(_, h)| h.verdict.is_pending())
+            .map(|(i, _)| i)
+            .collect(),
+        None => return,
+    };
+    for hi in pending {
+        app.files[fi].hunks[hi].verdict = Verdict::Skipped;
+        crate::undo::record_skip_at(app, fi, hi, Verdict::Pending);
     }
 }
 
@@ -282,6 +320,7 @@ mod tests {
         unstaged: RefCell<usize>,
         discarded_hunks: RefCell<usize>,
         discarded_files: RefCell<usize>,
+        resnapshot_to: Vec<FileEntry>,
         fail: bool,
     }
 
@@ -292,6 +331,7 @@ mod tests {
                 unstaged: RefCell::new(0),
                 discarded_hunks: RefCell::new(0),
                 discarded_files: RefCell::new(0),
+                resnapshot_to: Vec::new(),
                 fail: false,
             }
         }
@@ -325,6 +365,9 @@ mod tests {
         fn unstage_hunk(&self, _f: &FileEntry, _h: &Hunk) -> Result<()> {
             *self.unstaged.borrow_mut() += 1;
             Ok(())
+        }
+        fn resnapshot(&self) -> Result<Vec<FileEntry>> {
+            Ok(self.resnapshot_to.clone())
         }
     }
 
@@ -589,6 +632,108 @@ mod tests {
         assert_eq!(*apply.discarded_hunks.borrow(), 0);
         assert_eq!(app.mode, Mode::Review);
         assert_eq!(app.files[0].hunks[0].verdict, Verdict::Pending);
+    }
+
+    #[test]
+    fn verdicts_only_apply_to_a_pending_hunk() {
+        let mut app = app_two_files();
+        let apply = FakeApply::new();
+        // Stage hunk 0 (Pending → Staged), cursor advances to hunk 1.
+        dispatch(&mut app, &apply, key('y'), 20).unwrap();
+        assert_eq!(app.files[0].hunks[0].verdict, Verdict::Staged);
+        // Navigate back to the now-Staged hunk 0 and press y again — no-op.
+        app.cur_hunk = 0;
+        dispatch(&mut app, &apply, key('y'), 20).unwrap();
+        assert_eq!(apply.staged(), 1); // not re-staged
+        // n on a decided hunk is likewise a no-op.
+        dispatch(&mut app, &apply, key('n'), 20).unwrap();
+        assert_eq!(app.files[0].hunks[0].verdict, Verdict::Staged);
+    }
+
+    #[test]
+    fn cannot_discard_an_already_decided_hunk() {
+        let mut app = app_two_files();
+        app.files[0].hunks[0].verdict = Verdict::Staged;
+        let apply = FakeApply::new();
+        dispatch(&mut app, &apply, key('d'), 20).unwrap();
+        dispatch(&mut app, &apply, key('d'), 20).unwrap();
+        assert_eq!(app.mode, Mode::Review); // never entered confirm
+    }
+
+    #[test]
+    fn stage_all_records_per_hunk_undo() {
+        let mut app = app_two_files(); // file 0 has 2 hunks
+        let apply = FakeApply::new();
+        dispatch(&mut app, &apply, key('Y'), 20).unwrap();
+        assert_eq!(app.undo_stack.len(), 2);
+        // Undo reverses them one at a time.
+        dispatch(&mut app, &apply, key('u'), 20).unwrap();
+        assert_eq!(*apply.unstaged.borrow(), 1);
+        assert_eq!(app.undo_stack.len(), 1);
+    }
+
+    #[test]
+    fn skip_all_records_per_hunk_undo() {
+        let mut app = app_two_files();
+        let apply = FakeApply::new();
+        dispatch(&mut app, &apply, key('N'), 20).unwrap();
+        assert_eq!(app.undo_stack.len(), 2);
+        dispatch(&mut app, &apply, key('u'), 20).unwrap();
+        // Skip undo has no git effect, just resets the verdict.
+        assert_eq!(*apply.unstaged.borrow(), 0);
+        assert!(app.files[0]
+            .hunks
+            .iter()
+            .any(|h| h.verdict == Verdict::Pending));
+    }
+
+    #[test]
+    fn discarding_a_file_drops_its_stale_undo_entries() {
+        let mut app = app_two_files();
+        let apply = FakeApply::new();
+        // Stage hunk 0 (records an undo entry for file 0)...
+        dispatch(&mut app, &apply, key('y'), 20).unwrap();
+        assert_eq!(app.undo_stack.len(), 1);
+        // ...then DD the file: its undo entry must be pruned (checkout reset it).
+        app.cur_hunk = 0;
+        dispatch(&mut app, &apply, key('D'), 20).unwrap();
+        dispatch(&mut app, &apply, key('D'), 20).unwrap();
+        dispatch(&mut app, &apply, key('y'), 20).unwrap(); // confirm
+        // The only undo entry referenced file 0, so the stack is now empty.
+        assert!(app.undo_stack.is_empty());
+    }
+
+    #[test]
+    fn refresh_rebuilds_from_a_fresh_snapshot() {
+        let mut app = app_two_files();
+        // Stage something and record undo, to prove refresh resets state.
+        let apply_stage = FakeApply::new();
+        dispatch(&mut app, &apply_stage, key('y'), 20).unwrap();
+        assert!(!app.undo_stack.is_empty());
+
+        // Refresh to a single clean file.
+        let fresh = FileEntry::new(
+            "fresh.txt",
+            FileStatus::Untracked,
+            vec![Hunk::new(1, 1, many_rows(3), "p")],
+        );
+        let apply = FakeApply {
+            resnapshot_to: vec![fresh],
+            ..FakeApply::new()
+        };
+        dispatch(&mut app, &apply, key('r'), 20).unwrap();
+        assert_eq!(app.files.len(), 1);
+        assert_eq!(app.files[0].path.to_str(), Some("fresh.txt"));
+        assert!(app.undo_stack.is_empty());
+        assert_eq!(app.cur_file, 0);
+    }
+
+    #[test]
+    fn refresh_to_a_clean_tree_yields_an_empty_app() {
+        let mut app = app_two_files();
+        let apply = FakeApply::new(); // resnapshot_to is empty
+        dispatch(&mut app, &apply, key('r'), 20).unwrap();
+        assert!(app.files.is_empty());
     }
 
     #[test]

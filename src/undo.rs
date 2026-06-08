@@ -12,25 +12,35 @@ use crate::model::{App, UndoEffect, UndoEntry, Verdict};
 
 /// Record that the current hunk was just staged (reversible by unstaging).
 pub fn record_stage(app: &mut App, prev_verdict: Verdict) {
-    push(app, prev_verdict, UndoEffect::Unstage);
+    record_stage_at(app, app.cur_file, app.cur_hunk, prev_verdict);
 }
 
 /// Record that the current hunk was just skipped (reversible by resetting).
 pub fn record_skip(app: &mut App, prev_verdict: Verdict) {
-    push(app, prev_verdict, UndoEffect::ResetVerdictOnly);
+    record_skip_at(app, app.cur_file, app.cur_hunk, prev_verdict);
 }
 
-fn push(app: &mut App, prev_verdict: Verdict, effect: UndoEffect) {
+/// Record a stage of a specific hunk (used by the whole-file `Y` action).
+pub fn record_stage_at(app: &mut App, file_idx: usize, hunk_idx: usize, prev_verdict: Verdict) {
+    push(app, file_idx, hunk_idx, prev_verdict, UndoEffect::Unstage);
+}
+
+/// Record a skip of a specific hunk (used by the whole-file `N` action).
+pub fn record_skip_at(app: &mut App, file_idx: usize, hunk_idx: usize, prev_verdict: Verdict) {
+    push(app, file_idx, hunk_idx, prev_verdict, UndoEffect::ResetVerdictOnly);
+}
+
+fn push(app: &mut App, file_idx: usize, hunk_idx: usize, prev_verdict: Verdict, effect: UndoEffect) {
     app.undo_stack.push(UndoEntry {
-        file_idx: app.cur_file,
-        hunk_idx: app.cur_hunk,
+        file_idx,
+        hunk_idx,
         prev_verdict,
         effect,
     });
 }
 
 /// Reverse the most recent recorded verdict. No-op with an empty stack.
-pub fn undo_last<A: VerdictApply>(app: &mut App, apply: &A) -> Result<()> {
+pub fn undo_last(app: &mut App, apply: &dyn VerdictApply) -> Result<()> {
     let Some(entry) = app.undo_stack.pop() else {
         return Ok(());
     };
@@ -81,6 +91,9 @@ mod tests {
             }
             Ok(())
         }
+        fn resnapshot(&self) -> Result<Vec<FileEntry>> {
+            Ok(Vec::new())
+        }
     }
 
     fn app() -> App {
@@ -103,6 +116,7 @@ mod tests {
         a.stage_hunk(&f, &h).unwrap();
         a.discard_hunk(&f, &h).unwrap();
         a.discard_file(&f).unwrap();
+        assert!(a.resnapshot().unwrap().is_empty());
     }
 
     #[test]

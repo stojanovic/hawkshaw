@@ -34,10 +34,10 @@ impl Repo {
     }
 }
 
-/// The verdict-application boundary the event layer depends on. Injecting this
+/// The repository operations the event layer depends on. Injecting this
 /// (rather than a concrete `Repo`) keeps dispatch testable with a fake that
-/// records calls and never touches a real repository. It is the only verdict
-/// API on `Repo` — callers bring the trait into scope.
+/// records calls and never touches a real repository. Callers bring the trait
+/// into scope.
 pub trait VerdictApply {
     /// Stage `hunk` of `file` into the index, leaving the working tree as-is.
     fn stage_hunk(&self, file: &FileEntry, hunk: &Hunk) -> Result<()>;
@@ -47,6 +47,8 @@ pub trait VerdictApply {
     fn discard_file(&self, file: &FileEntry) -> Result<()>;
     /// Reverse a previous `stage_hunk` in the index (for undo).
     fn unstage_hunk(&self, file: &FileEntry, hunk: &Hunk) -> Result<()>;
+    /// Re-read the working tree (the `r` refresh).
+    fn resnapshot(&self) -> Result<Vec<FileEntry>>;
 }
 
 impl VerdictApply for Repo {
@@ -61,5 +63,8 @@ impl VerdictApply for Repo {
     }
     fn unstage_hunk(&self, file: &FileEntry, hunk: &Hunk) -> Result<()> {
         apply::unstage_hunk(&self.inner, file, hunk)
+    }
+    fn resnapshot(&self) -> Result<Vec<FileEntry>> {
+        self.snapshot()
     }
 }

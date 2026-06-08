@@ -29,11 +29,11 @@ pub trait EventSource {
 
 /// Run the event loop until a quit is requested, the event source errors, or a
 /// verdict application fails.
-pub fn run<B: Backend, E: EventSource, A: VerdictApply>(
+pub fn run<B: Backend, E: EventSource>(
     terminal: &mut Terminal<B>,
     events: &mut E,
     app: &mut App,
-    apply: &A,
+    apply: &dyn VerdictApply,
 ) -> Result<()> {
     // Syntax/theme sets are loaded once and reused for every frame.
     let highlighter = Highlighter::new();
@@ -110,6 +110,9 @@ mod tests {
         fn unstage_hunk(&self, _f: &FileEntry, _h: &Hunk) -> Result<()> {
             Ok(())
         }
+        fn resnapshot(&self) -> Result<Vec<FileEntry>> {
+            Ok(Vec::new())
+        }
     }
 
     #[test]
@@ -120,6 +123,7 @@ mod tests {
         NoopApply.discard_hunk(&f, &h).unwrap();
         NoopApply.discard_file(&f).unwrap();
         NoopApply.unstage_hunk(&f, &h).unwrap();
+        assert!(NoopApply.resnapshot().unwrap().is_empty());
     }
 
     #[test]
