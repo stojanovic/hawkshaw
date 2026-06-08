@@ -28,15 +28,21 @@ pub fn dispatch(
     if key.kind == KeyEventKind::Release {
         return Ok(Outcome::Continue);
     }
-    match app.mode {
-        Mode::Confirm(action) => return handle_confirm(app, apply, action, key),
+    let outcome = match app.mode {
+        Mode::Confirm(action) => handle_confirm(app, apply, action, key)?,
         Mode::Help => {
             handle_help(app, key);
-            return Ok(Outcome::Continue);
+            Outcome::Continue
         }
-        Mode::Review => {}
+        Mode::Review => review(app, apply, key, body_height)?,
+    };
+    // Auto-finish: the instant the last pending hunk is decided, end the session
+    // so the caller can print the success summary. Only an explicit verdict can
+    // bring the pending count to zero, so this never fires before the user acts.
+    if outcome == Outcome::Continue && app.all_reviewed() {
+        return Ok(Outcome::Quit);
     }
-    review(app, apply, key, body_height)
+    Ok(outcome)
 }
 
 /// Dispatch in the normal review mode.
@@ -774,6 +780,52 @@ mod tests {
     fn unhandled_key_continues() {
         let mut app = app_two_files();
         assert_eq!(run_key(&mut app, key('z')), Outcome::Continue);
+    }
+
+    fn app_one_hunk() -> App {
+        App::new(vec![FileEntry::new(
+            "only.txt",
+            FileStatus::Modified,
+            vec![Hunk::new(1, 1, many_rows(3), "p")],
+        )])
+    }
+
+    #[test]
+    fn deciding_the_last_hunk_auto_finishes() {
+        // Staging the only pending hunk leaves nothing to review → quit.
+        let mut app = app_one_hunk();
+        let apply = FakeApply::new();
+        assert_eq!(
+            dispatch(&mut app, &apply, key('y'), 20).unwrap(),
+            Outcome::Quit
+        );
+        assert!(app.all_reviewed());
+    }
+
+    #[test]
+    fn discarding_the_last_hunk_auto_finishes() {
+        // The same auto-finish must fire from the confirm path, not just review.
+        let mut app = app_one_hunk();
+        let apply = FakeApply::new();
+        dispatch(&mut app, &apply, key('d'), 20).unwrap();
+        dispatch(&mut app, &apply, key('d'), 20).unwrap();
+        assert_eq!(app.mode, Mode::Confirm(PendingAction::DiscardHunk));
+        assert_eq!(
+            dispatch(&mut app, &apply, key('y'), 20).unwrap(),
+            Outcome::Quit
+        );
+    }
+
+    #[test]
+    fn deciding_a_non_final_hunk_does_not_finish() {
+        // With work still pending, the same key keeps the session going.
+        let mut app = app_two_files(); // three hunks
+        let apply = FakeApply::new();
+        assert_eq!(
+            dispatch(&mut app, &apply, key('y'), 20).unwrap(),
+            Outcome::Continue
+        );
+        assert!(!app.all_reviewed());
     }
 
     #[test]

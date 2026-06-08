@@ -448,6 +448,16 @@ impl App {
         }
         c
     }
+
+    /// Whether every hunk in scope has been decided — nothing pending, and at
+    /// least one hunk existed to review. Drives the auto-finish and success
+    /// summary when the user reviews everything (an empty/hunkless tree is not
+    /// "reviewed", so it does not finish on its own).
+    pub fn all_reviewed(&self) -> bool {
+        let c = self.verdict_counts();
+        let total = c.pending + c.staged + c.skipped + c.discarded;
+        total > 0 && c.pending == 0
+    }
 }
 
 #[cfg(test)]
@@ -703,6 +713,23 @@ mod tests {
                 discarded: 1
             }
         );
+    }
+
+    #[test]
+    fn all_reviewed_only_when_every_hunk_decided() {
+        // Nothing to review never counts as a finished review.
+        assert!(!App::new(vec![]).all_reviewed());
+        assert!(
+            !App::new(vec![FileEntry::new("b.bin", FileStatus::Modified, vec![])]).all_reviewed(),
+            "a hunkless (e.g. binary) file is not, by itself, a finished review"
+        );
+
+        let mut app = App::new(vec![sample_file()]); // two pending hunks
+        assert!(!app.all_reviewed());
+        app.files[0].hunks[0].verdict = Verdict::Staged;
+        assert!(!app.all_reviewed(), "one hunk still pending");
+        app.files[0].hunks[1].verdict = Verdict::Skipped;
+        assert!(app.all_reviewed(), "every hunk decided");
     }
 
     #[test]
