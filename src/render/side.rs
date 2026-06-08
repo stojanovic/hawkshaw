@@ -62,15 +62,13 @@ pub fn row_lines(
     // Continuation/filler lines for the shorter column keep that side's band.
     let old_blank = cell::blank_cell(col_width, old_tint.bg);
     let new_blank = cell::blank_cell(col_width, new_tint.bg);
-    // Left-margin accent for the focused hunk: the old (left) column's border
-    // colour takes precedence — so a removal or modification reads red — falling
-    // back to the new side for a pure addition, and to the cursor colour on the
-    // hunk's context rows. Its background tracks the old column so the bar sits
-    // flush with the (now banded) old gutter.
-    let border_fg = old_tint.border.or(new_tint.border).unwrap_or(theme::CURSOR);
+    // The focused hunk is marked by a cursor-coloured left bar across the whole
+    // hunk; the red/green accent rides on the line-number gutters (and, inline,
+    // the sign) instead of the bar. The bar's background tracks the old column so
+    // it sits flush with the (banded) old gutter.
     let border_bg = old_tint.bg;
-    let old_gutter_style = cell::gutter_band_style(old_tint.bg);
-    let new_gutter_style = cell::gutter_band_style(new_tint.bg);
+    let old_gutter_style = cell::gutter_band_style(old_tint.bg, old_tint.border);
+    let new_gutter_style = cell::gutter_band_style(new_tint.bg, new_tint.border);
     let mut lines = Vec::with_capacity(line_count);
     for i in 0..line_count {
         let first = i == 0;
@@ -85,7 +83,7 @@ pub fn row_lines(
         } else {
             cell::blank_gutter(gutter_w)
         };
-        let mut bar_style = Style::default().fg(border_fg);
+        let mut bar_style = Style::default().fg(theme::CURSOR);
         if let Some(bg) = border_bg {
             bar_style = bar_style.bg(bg);
         }
@@ -189,7 +187,8 @@ mod tests {
 
     #[test]
     fn modified_row_emphasises_changed_spans() {
-        // Span (4..5) marks the changed char on each side → that span is BOLD.
+        // Span (4..5) marks the changed char on each side → that char gets the
+        // emphasis background patch: red on the old side, green on the new.
         let row = DiffRow::modified(
             2,
             2,
@@ -202,13 +201,15 @@ mod tests {
         let t = text(&lines[0]);
         assert!(t.contains("val 1 end"));
         assert!(t.contains("val 2 end"));
-        // The emphasised character sits in its own span with a bold modifier.
-        let bold = lines[0].spans.iter().any(|s| {
-            s.style
-                .add_modifier
-                .contains(ratatui::style::Modifier::BOLD)
-        });
-        assert!(bold);
+        // The changed characters carry the emphasis patch as a background.
+        assert!(lines[0]
+            .spans
+            .iter()
+            .any(|s| s.style.bg == Some(theme::REMOVED_EMPHASIS)));
+        assert!(lines[0]
+            .spans
+            .iter()
+            .any(|s| s.style.bg == Some(theme::ADDED_EMPHASIS)));
     }
 
     #[test]
@@ -239,29 +240,39 @@ mod tests {
     }
 
     #[test]
-    fn focused_hunk_bands_the_gutter_and_colours_the_border() {
-        // Removed row on the cursor: the old gutter (the span right after the
-        // bar) is banded red, and the left bar takes the darker red border.
+    fn focused_hunk_bands_the_gutter_and_accents_the_line_number() {
+        // Removed row on the cursor: the left bar is the cursor colour, and the
+        // old gutter (the span right after the bar) is banded red with the red
+        // accent as its line number.
         let lines = render(DiffRow::removed(4, "gone"), 40, true);
         let bar = &lines[0].spans[0];
         assert_eq!(bar.content.as_ref(), "▌");
-        assert_eq!(bar.style.fg, Some(theme::REMOVED_BORDER));
+        assert_eq!(bar.style.fg, Some(theme::CURSOR));
         let old_gutter = &lines[0].spans[1];
         assert!(old_gutter.content.contains('4'));
         assert_eq!(old_gutter.style.bg, Some(theme::REMOVED_BG));
+        assert_eq!(old_gutter.style.fg, Some(theme::REMOVED_BORDER));
 
-        // Added row: the change lives on the new side, so the border is green
-        // even though the old (left) column stays neutral.
+        // Added row: the bar still reads as the cursor colour, and the new gutter
+        // carries the green band and green accent.
         let added = render(DiffRow::added(3, "fresh"), 40, true);
-        assert_eq!(added[0].spans[0].style.fg, Some(theme::ADDED_BORDER));
+        assert_eq!(added[0].spans[0].style.fg, Some(theme::CURSOR));
+        let new_gutter = added[0]
+            .spans
+            .iter()
+            .find(|s| s.style.bg == Some(theme::ADDED_BG) && s.content.contains('3'))
+            .expect("the new gutter is banded green");
+        assert_eq!(new_gutter.style.fg, Some(theme::ADDED_BORDER));
 
-        // Modified row: the left column takes precedence, so the bar reads red.
+        // Modified row: bar is the cursor colour; each gutter takes its side's
+        // accent (red on the old side, green on the new).
         let modified = render(
             DiffRow::modified(2, 2, "old", "new", vec![], vec![]),
             60,
             true,
         );
-        assert_eq!(modified[0].spans[0].style.fg, Some(theme::REMOVED_BORDER));
+        assert_eq!(modified[0].spans[0].style.fg, Some(theme::CURSOR));
+        assert_eq!(modified[0].spans[1].style.fg, Some(theme::REMOVED_BORDER));
     }
 
     #[test]

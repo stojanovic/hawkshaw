@@ -10,6 +10,8 @@ pub const CURSOR: Color = Color::Cyan;
 pub const GUTTER: Color = Color::DarkGray;
 /// Unchanged (context) text.
 pub const CONTEXT: Color = Color::Indexed(250);
+/// Comments in context lines — dimmed below the surrounding code so they recede.
+pub const COMMENT: Color = Color::Indexed(240);
 /// Added lines / the new side of a modified line (off-cursor: text colour).
 pub const ADDED: Color = Color::Indexed(64);
 /// Removed lines / the old side of a modified line (off-cursor: text colour).
@@ -22,19 +24,17 @@ pub const REMOVED: Color = Color::Indexed(124);
 pub const ADDED_BG: Color = Color::Indexed(28);
 /// Background fill for the current hunk's removed lines / old side.
 pub const REMOVED_BG: Color = Color::Indexed(124);
-/// Left-margin border accent for the current hunk's added lines: a darker green
-/// than [`ADDED_BG`], drawn as the vertical bar at the very left of the row.
+/// Accent for the current hunk's added side: a darker green than [`ADDED_BG`],
+/// painted onto the line-number gutter and the inline `+` sign.
 pub const ADDED_BORDER: Color = Color::Indexed(22);
-/// Left-margin border accent for the current hunk's removed lines: a darker red
-/// than [`REMOVED_BG`].
+/// Accent for the current hunk's removed side: a darker red than [`REMOVED_BG`],
+/// painted onto the line-number gutter and the inline `-` sign.
 pub const REMOVED_BORDER: Color = Color::Indexed(88);
-/// Foreground for the intra-line changed characters on an added line — the
-/// darkest green in the palette, so "the actual change" reads distinctly from
-/// the rest of its line, whether the line is a band (focused hunk) or plain
-/// coloured text (the surrounding diff).
+/// Background patch marking the intra-line changed characters ("the actual
+/// change") on an added line — a darker green than [`ADDED_BG`], under neutral
+/// text, so the change reads as a highlight rather than coloured/underlined text.
 pub const ADDED_EMPHASIS: Color = Color::Indexed(22);
-/// The removed-side counterpart: the darkest red, marking the changed
-/// characters on a removed line.
+/// The removed-side counterpart: a darker red patch under the changed characters.
 pub const REMOVED_EMPHASIS: Color = Color::Indexed(88);
 /// Foreground for text sitting on a highlight background — a light neutral that
 /// reads on both the added and removed bands.
