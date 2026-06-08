@@ -12,6 +12,17 @@ use syntect::parsing::{Scope, SyntaxSet};
 
 use crate::theme;
 
+/// Map extensions syntect (even with `two-face`'s extras) doesn't recognise to
+/// a sibling syntax — keeping JSX and modern Node.js extensions highlighted as
+/// JavaScript.
+fn alias_extension(ext: &str) -> &str {
+    match ext {
+        "mjs" | "cjs" | "jsx" => "js",
+        "mts" | "cts" => "ts",
+        other => other,
+    }
+}
+
 /// Owns the syntax/theme sets used to colour diff lines.
 pub struct Highlighter {
     syntaxes: SyntaxSet,
@@ -23,7 +34,9 @@ pub struct Highlighter {
 
 impl Highlighter {
     pub fn new() -> Self {
-        let syntaxes = SyntaxSet::load_defaults_newlines();
+        // `two-face` extends syntect's default pack with languages it ships
+        // without — TypeScript/TSX, SCSS, and many others.
+        let syntaxes = two_face::syntax::extra_newlines();
         let theme = ThemeSet::load_defaults().themes["base16-ocean.dark"].clone();
         let comment_fg = {
             let scope = Scope::new("comment").expect("\"comment\" is a valid scope");
@@ -45,7 +58,10 @@ impl Highlighter {
     /// dimmed to [`theme::COMMENT`] so it recedes behind the code it annotates.
     pub fn char_colors(&self, ext: &str, line: &str) -> Vec<Option<Color>> {
         let char_count = line.chars().count();
-        let Some(syntax) = self.syntaxes.find_syntax_by_extension(ext) else {
+        let Some(syntax) = self
+            .syntaxes
+            .find_syntax_by_extension(alias_extension(ext))
+        else {
             return vec![None; char_count];
         };
         let mut highlighter = HighlightLines::new(syntax, &self.theme);
@@ -94,6 +110,32 @@ mod tests {
         let colors = h.char_colors("rs", "// a comment");
         // The comment text is recoloured to the dim comment colour.
         assert!(colors.iter().all(|c| *c == Some(theme::COMMENT)));
+    }
+
+    #[test]
+    fn highlights_the_supported_languages() {
+        let h = Highlighter::new();
+        // Rust, Python, JavaScript, CSS ship in syntect's default pack;
+        // TypeScript/TSX come from `two-face`; .mjs/.cjs/.jsx/.mts/.cts are
+        // aliased to their canonical syntax so Node.js + JSX sources highlight.
+        for (ext, line) in [
+            ("rs", "let x = 1;"),
+            ("py", "x = 1"),
+            ("js", "const x = 1;"),
+            ("mjs", "export const x = 1;"),
+            ("cjs", "module.exports = 1;"),
+            ("jsx", "const x = <div/>;"),
+            ("ts", "const x: number = 1;"),
+            ("tsx", "const x: JSX.Element = <div/>;"),
+            ("css", ".a { color: red; }"),
+        ] {
+            let colors = h.char_colors(ext, line);
+            assert_eq!(colors.len(), line.chars().count(), "{ext} length");
+            assert!(
+                colors.iter().any(|c| c.is_some()),
+                "{ext} produced no colours"
+            );
+        }
     }
 
     #[test]
