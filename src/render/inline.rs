@@ -163,8 +163,8 @@ pub fn run_lines(
 }
 
 /// Render one inline sub-line, soft-wrapping its text. On the focused hunk the
-/// cursor bar marks the sub-line's first visual row with its left-border accent,
-/// and the line-number gutters and sign column pick up the band.
+/// cursor bar marks the sub-line's first visual row in the cursor colour, while
+/// the line-number gutters and sign column pick up the band and its accent.
 fn sub_lines(
     sub: &Sub<'_>,
     text_w: usize,
