@@ -24,16 +24,23 @@ pub const REMOVED: Color = Color::Indexed(124);
 pub const ADDED_BG: Color = Color::Indexed(28);
 /// Background fill for the current hunk's removed lines / old side.
 pub const REMOVED_BG: Color = Color::Indexed(124);
-/// Accent for the current hunk's added side: a darker green than [`ADDED_BG`],
-/// painted onto the line-number gutter and the inline `+` sign.
-pub const ADDED_BORDER: Color = Color::Indexed(22);
-/// Accent for the current hunk's removed side: a darker red than [`REMOVED_BG`],
-/// painted onto the line-number gutter and the inline `-` sign.
-pub const REMOVED_BORDER: Color = Color::Indexed(88);
+/// Background of the focused hunk's added-side gutter and `+` sign — a darker
+/// green than [`ADDED_BG`], so the line-number column reads as its own band
+/// beside the line band.
+pub const ADDED_GUTTER_BG: Color = Color::Indexed(22);
+/// Foreground for the line number and `+` sign inside [`ADDED_GUTTER_BG`] — a
+/// very light green that reads clearly against the darker gutter band.
+pub const ADDED_GUTTER_FG: Color = Color::Indexed(82);
+/// Background of the focused hunk's removed-side gutter and `-` sign — a darker
+/// red than [`REMOVED_BG`].
+pub const REMOVED_GUTTER_BG: Color = Color::Indexed(88);
+/// Foreground for the line number and `-` sign inside [`REMOVED_GUTTER_BG`] — a
+/// very light red that reads clearly against the darker gutter band.
+pub const REMOVED_GUTTER_FG: Color = Color::Indexed(202);
 /// Background patch marking the intra-line changed characters ("the actual
 /// change") on an added line — a darker green than [`ADDED_BG`], under neutral
 /// text, so the change reads as a highlight rather than coloured/underlined text.
-pub const ADDED_EMPHASIS: Color = Color::Indexed(22);
+pub const ADDED_EMPHASIS: Color = Color::Indexed(34);
 /// The removed-side counterpart: a darker red patch under the changed characters.
 pub const REMOVED_EMPHASIS: Color = Color::Indexed(88);
 /// Foreground for text sitting on a highlight background — a light neutral that
