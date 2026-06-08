@@ -27,10 +27,22 @@ pub fn record_stage_at(app: &mut App, file_idx: usize, hunk_idx: usize, prev_ver
 
 /// Record a skip of a specific hunk (used by the whole-file `N` action).
 pub fn record_skip_at(app: &mut App, file_idx: usize, hunk_idx: usize, prev_verdict: Verdict) {
-    push(app, file_idx, hunk_idx, prev_verdict, UndoEffect::ResetVerdictOnly);
+    push(
+        app,
+        file_idx,
+        hunk_idx,
+        prev_verdict,
+        UndoEffect::ResetVerdictOnly,
+    );
 }
 
-fn push(app: &mut App, file_idx: usize, hunk_idx: usize, prev_verdict: Verdict, effect: UndoEffect) {
+fn push(
+    app: &mut App,
+    file_idx: usize,
+    hunk_idx: usize,
+    prev_verdict: Verdict,
+    effect: UndoEffect,
+) {
     app.undo_stack.push(UndoEntry {
         file_idx,
         hunk_idx,

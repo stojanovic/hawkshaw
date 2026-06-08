@@ -382,7 +382,9 @@ mod tests {
     }
 
     fn many_rows(n: u32) -> Vec<DiffRow> {
-        (0..n).map(|i| DiffRow::context(i + 1, i + 1, "x")).collect()
+        (0..n)
+            .map(|i| DiffRow::context(i + 1, i + 1, "x"))
+            .collect()
     }
 
     fn app_two_files() -> App {
@@ -409,7 +411,11 @@ mod tests {
     #[test]
     fn release_events_are_ignored() {
         let mut app = app_two_files();
-        let release = KeyEvent::new_with_kind(KeyCode::Char('q'), KeyModifiers::NONE, KeyEventKind::Release);
+        let release = KeyEvent::new_with_kind(
+            KeyCode::Char('q'),
+            KeyModifiers::NONE,
+            KeyEventKind::Release,
+        );
         assert_eq!(run_key(&mut app, release), Outcome::Continue);
     }
 
@@ -501,7 +507,10 @@ mod tests {
         let apply = FakeApply::new();
         dispatch(&mut app, &apply, key('Y'), 20).unwrap();
         assert_eq!(apply.staged(), 2); // both hunks of file 0
-        assert!(app.files[0].hunks.iter().all(|h| h.verdict == Verdict::Staged));
+        assert!(app.files[0]
+            .hunks
+            .iter()
+            .all(|h| h.verdict == Verdict::Staged));
         assert_eq!(app.cur_file, 1);
     }
 
@@ -510,7 +519,10 @@ mod tests {
         let mut app = app_two_files();
         let apply = FakeApply::new();
         dispatch(&mut app, &apply, key('N'), 20).unwrap();
-        assert!(app.files[0].hunks.iter().all(|h| h.verdict == Verdict::Skipped));
+        assert!(app.files[0]
+            .hunks
+            .iter()
+            .all(|h| h.verdict == Verdict::Skipped));
         assert_eq!(app.cur_file, 1);
     }
 
@@ -619,7 +631,10 @@ mod tests {
         assert_eq!(app.mode, Mode::Confirm(PendingAction::DiscardFile));
         dispatch(&mut app, &apply, key('y'), 20).unwrap();
         assert_eq!(*apply.discarded_files.borrow(), 1);
-        assert!(app.files[0].hunks.iter().all(|h| h.verdict == Verdict::Discarded));
+        assert!(app.files[0]
+            .hunks
+            .iter()
+            .all(|h| h.verdict == Verdict::Discarded));
         assert_eq!(app.cur_file, 1); // advanced to next file
     }
 
@@ -645,7 +660,7 @@ mod tests {
         app.cur_hunk = 0;
         dispatch(&mut app, &apply, key('y'), 20).unwrap();
         assert_eq!(apply.staged(), 1); // not re-staged
-        // n on a decided hunk is likewise a no-op.
+                                       // n on a decided hunk is likewise a no-op.
         dispatch(&mut app, &apply, key('n'), 20).unwrap();
         assert_eq!(app.files[0].hunks[0].verdict, Verdict::Staged);
     }
@@ -699,7 +714,7 @@ mod tests {
         dispatch(&mut app, &apply, key('D'), 20).unwrap();
         dispatch(&mut app, &apply, key('D'), 20).unwrap();
         dispatch(&mut app, &apply, key('y'), 20).unwrap(); // confirm
-        // The only undo entry referenced file 0, so the stack is now empty.
+                                                           // The only undo entry referenced file 0, so the stack is now empty.
         assert!(app.undo_stack.is_empty());
     }
 

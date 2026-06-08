@@ -28,7 +28,11 @@ pub fn pair_rows(rows: Vec<DiffRow>) -> Vec<DiffRow> {
             while i < rows.len() && rows[i].kind == RowKind::Added {
                 i += 1;
             }
-            pair_runs(&rows[removed_start..added_start], &rows[added_start..i], &mut out);
+            pair_runs(
+                &rows[removed_start..added_start],
+                &rows[added_start..i],
+                &mut out,
+            );
         } else {
             // Context, lone Added runs, or already-Modified rows pass through.
             out.push(rows[i].clone());

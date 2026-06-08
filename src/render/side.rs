@@ -48,8 +48,22 @@ pub fn row_lines(
 
     let old_text = row.old_text.as_deref().unwrap_or("");
     let new_text = row.new_text.as_deref().unwrap_or("");
-    let old_cells = cell_lines(old_text, old_tint, &row.old_spans, highlighter, ext, col_width);
-    let new_cells = cell_lines(new_text, new_tint, &row.new_spans, highlighter, ext, col_width);
+    let old_cells = cell_lines(
+        old_text,
+        old_tint,
+        &row.old_spans,
+        highlighter,
+        ext,
+        col_width,
+    );
+    let new_cells = cell_lines(
+        new_text,
+        new_tint,
+        &row.new_spans,
+        highlighter,
+        ext,
+        col_width,
+    );
 
     let line_count = old_cells.len().max(new_cells.len());
     let blank = blank_cell(col_width);
@@ -108,7 +122,11 @@ fn cell_lines(
     let mut start = 0;
     while start < chars.len() {
         let end = (start + width).min(chars.len());
-        lines.push(group_spans(&chars[start..end], &styles[start..end], col_width));
+        lines.push(group_spans(
+            &chars[start..end],
+            &styles[start..end],
+            col_width,
+        ));
         start = end;
     }
     lines
@@ -202,7 +220,10 @@ mod tests {
 
     #[test]
     fn column_width_splits_after_overhead_and_floors_at_one() {
-        assert_eq!(column_width(120, MIN_GUTTER), (120 - overhead(MIN_GUTTER)) / 2);
+        assert_eq!(
+            column_width(120, MIN_GUTTER),
+            (120 - overhead(MIN_GUTTER)) / 2
+        );
         assert_eq!(column_width(0, MIN_GUTTER), 1);
         // A wider gutter (5-digit line numbers) eats into the text columns.
         assert!(column_width(120, 6) < column_width(120, MIN_GUTTER));
@@ -270,10 +291,18 @@ mod tests {
     fn asymmetric_wrapping_pads_the_shorter_column() {
         let long = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
         // New side wraps more than old → old side padded on continuation lines.
-        let lines = render(DiffRow::modified(1, 1, "x", long, vec![], vec![]), 24, false);
+        let lines = render(
+            DiffRow::modified(1, 1, "x", long, vec![], vec![]),
+            24,
+            false,
+        );
         assert!(lines.len() >= 2);
         // Old side wraps more than new → new side padded on continuation lines.
-        let lines2 = render(DiffRow::modified(1, 1, long, "y", vec![], vec![]), 24, false);
+        let lines2 = render(
+            DiffRow::modified(1, 1, long, "y", vec![], vec![]),
+            24,
+            false,
+        );
         assert!(lines2.len() >= 2);
     }
 

@@ -17,12 +17,7 @@ use crate::model::{App, FileEntry, FlatRow};
 /// Draw the body region: the visible window of the current file's rows, laid
 /// out side by side with syntax highlighting.
 pub fn draw_body(frame: &mut Frame, area: Rect, app: &App, highlighter: &Highlighter) {
-    let lines = visible_lines(
-        app,
-        area.width as usize,
-        area.height as usize,
-        highlighter,
-    );
+    let lines = visible_lines(app, area.width as usize, area.height as usize, highlighter);
     frame.render_widget(Paragraph::new(lines), area);
 }
 
@@ -30,7 +25,12 @@ pub fn draw_body(frame: &mut Frame, area: Rect, app: &App, highlighter: &Highlig
 /// viewport, starting at the clamped scroll position. Rows are walked lazily
 /// hunk by hunk — no full per-file row list is materialized, so cost is
 /// O(viewport + hunks skipped), not O(file rows).
-fn visible_lines(app: &App, width: usize, height: usize, highlighter: &Highlighter) -> Vec<Line<'static>> {
+fn visible_lines(
+    app: &App,
+    width: usize,
+    height: usize,
+    highlighter: &Highlighter,
+) -> Vec<Line<'static>> {
     let Some(file) = app.current_file() else {
         return Vec::new();
     };
@@ -66,7 +66,14 @@ fn visible_lines(app: &App, width: usize, height: usize, highlighter: &Highlight
                     break 'outer;
                 }
                 let fr = FlatRow { hunk_idx, row };
-                lines.extend(row_lines(&fr, col_width, on_cursor, highlighter, ext, gutter_w));
+                lines.extend(row_lines(
+                    &fr,
+                    col_width,
+                    on_cursor,
+                    highlighter,
+                    ext,
+                    gutter_w,
+                ));
             }
             row_index += 1;
         }
@@ -95,7 +102,11 @@ mod tests {
 
     fn file_with(rows: Vec<DiffRow>) -> App {
         let hunk = Hunk::new(1, 1, rows, "patch");
-        App::new(vec![FileEntry::new("f.rs", FileStatus::Modified, vec![hunk])])
+        App::new(vec![FileEntry::new(
+            "f.rs",
+            FileStatus::Modified,
+            vec![hunk],
+        )])
     }
 
     fn line_text(line: &Line) -> String {

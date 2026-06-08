@@ -54,7 +54,9 @@ fn build_tracked(repo: &Repository, path: &str, status: FileStatus) -> Result<Fi
 /// Build an untracked file's entry: no index/HEAD version exists, so the whole
 /// file is one hunk of additions.
 fn build_untracked(repo: &Repository, path: &str) -> Result<FileEntry> {
-    let workdir = repo.workdir().context("repository has no working directory")?;
+    let workdir = repo
+        .workdir()
+        .context("repository has no working directory")?;
     let bytes = std::fs::read(workdir.join(path))?;
     let content = String::from_utf8_lossy(&bytes);
     let rows: Vec<DiffRow> = content

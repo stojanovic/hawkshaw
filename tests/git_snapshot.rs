@@ -146,7 +146,9 @@ fn handles_files_without_trailing_newline() {
     let entries = repo.snapshot().unwrap();
     let e = entry(&entries, "nonl.txt");
     // The "\ No newline at end of file" marker is preserved in the raw patch.
-    assert!(e.hunks[0].raw_patch.contains("\\ No newline at end of file"));
+    assert!(e.hunks[0]
+        .raw_patch
+        .contains("\\ No newline at end of file"));
     assert!(e.hunks[0].rows.iter().any(|r| r.kind == RowKind::Added));
 }
 

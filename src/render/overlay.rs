@@ -108,14 +108,19 @@ mod tests {
 
     #[test]
     fn confirm_prompts_cover_every_action_and_status() {
-        assert!(confirm_prompt(PendingAction::DiscardHunk, FileStatus::Modified)
-            .contains("hunk"));
-        assert!(confirm_prompt(PendingAction::DiscardFile, FileStatus::Untracked)
-            .contains("Delete this untracked"));
-        assert!(confirm_prompt(PendingAction::DiscardFile, FileStatus::Modified)
-            .contains("all changes"));
-        assert!(confirm_prompt(PendingAction::QuitWithPending(3), FileStatus::Deleted)
-            .contains("3 hunk(s) undecided"));
+        assert!(confirm_prompt(PendingAction::DiscardHunk, FileStatus::Modified).contains("hunk"));
+        assert!(
+            confirm_prompt(PendingAction::DiscardFile, FileStatus::Untracked)
+                .contains("Delete this untracked")
+        );
+        assert!(
+            confirm_prompt(PendingAction::DiscardFile, FileStatus::Modified)
+                .contains("all changes")
+        );
+        assert!(
+            confirm_prompt(PendingAction::QuitWithPending(3), FileStatus::Deleted)
+                .contains("3 hunk(s) undecided")
+        );
     }
 
     #[test]

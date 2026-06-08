@@ -144,7 +144,9 @@ fn remove_path(repo: &Repository, path: &str) -> Result<()> {
 }
 
 fn delete_file(repo: &Repository, path: &str) -> Result<()> {
-    let workdir = repo.workdir().context("repository has no working directory")?;
+    let workdir = repo
+        .workdir()
+        .context("repository has no working directory")?;
     std::fs::remove_file(workdir.join(path))?;
     Ok(())
 }

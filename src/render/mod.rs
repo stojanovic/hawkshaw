@@ -31,7 +31,9 @@ pub fn render(frame: &mut Frame, app: &App, highlighter: &Highlighter) {
     match app.mode {
         Mode::Help => overlay::draw_help(frame),
         Mode::Confirm(action) => {
-            let status = app.current_file().map_or(FileStatus::Modified, |f| f.status);
+            let status = app
+                .current_file()
+                .map_or(FileStatus::Modified, |f| f.status);
             overlay::draw_confirm(frame, action, status);
         }
         Mode::Review => {}
@@ -95,7 +97,11 @@ mod tests {
 
     fn modified_app() -> App {
         let hunk = Hunk::new(1, 1, vec![DiffRow::added(1, "new line here")], "patch");
-        App::new(vec![FileEntry::new("src/x.rs", FileStatus::Modified, vec![hunk])])
+        App::new(vec![FileEntry::new(
+            "src/x.rs",
+            FileStatus::Modified,
+            vec![hunk],
+        )])
     }
 
     #[test]

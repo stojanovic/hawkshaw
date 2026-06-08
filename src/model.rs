@@ -217,11 +217,7 @@ impl FileEntry {
     /// The flattened-row offset at which the given hunk's rows begin. Used to
     /// scroll a hunk into view. Clamped to the row count for out-of-range idx.
     pub fn hunk_row_offset(&self, hunk_idx: usize) -> usize {
-        self.hunks
-            .iter()
-            .take(hunk_idx)
-            .map(|h| h.rows.len())
-            .sum()
+        self.hunks.iter().take(hunk_idx).map(|h| h.rows.len()).sum()
     }
 }
 
@@ -313,8 +309,7 @@ impl App {
 
     /// The currently focused hunk, if any.
     pub fn current_hunk(&self) -> Option<&Hunk> {
-        self.current_file()
-            .and_then(|f| f.hunks.get(self.cur_hunk))
+        self.current_file().and_then(|f| f.hunks.get(self.cur_hunk))
     }
 
     /// Mutable access to the currently focused hunk, if any.
@@ -485,7 +480,14 @@ mod tests {
         assert_eq!(add.old_text, None);
         assert_eq!(add.new_text.as_deref(), Some("fresh"));
 
-        let m = DiffRow::modified(2, 2, "a x b", "a y b", vec![Span::new(2, 3)], vec![Span::new(2, 3)]);
+        let m = DiffRow::modified(
+            2,
+            2,
+            "a x b",
+            "a y b",
+            vec![Span::new(2, 3)],
+            vec![Span::new(2, 3)],
+        );
         assert_eq!(m.kind, RowKind::Modified);
         assert_eq!(m.old_text.as_deref(), Some("a x b"));
         assert_eq!(m.new_text.as_deref(), Some("a y b"));
@@ -652,7 +654,15 @@ mod tests {
         app.files[1].hunks[0].verdict = Verdict::Discarded;
         // file[1].hunks[1] stays Pending.
         let c = app.verdict_counts();
-        assert_eq!(c, VerdictCounts { pending: 1, staged: 1, skipped: 1, discarded: 1 });
+        assert_eq!(
+            c,
+            VerdictCounts {
+                pending: 1,
+                staged: 1,
+                skipped: 1,
+                discarded: 1
+            }
+        );
     }
 
     #[test]
@@ -670,8 +680,14 @@ mod tests {
         let app2 = app.clone();
         assert_eq!(app, app2);
         assert_ne!(app.mode, Mode::Help);
-        assert_ne!(Mode::Confirm(PendingAction::DiscardHunk), Mode::Confirm(PendingAction::DiscardFile));
-        assert_ne!(PendingAction::QuitWithPending(1), PendingAction::QuitWithPending(2));
+        assert_ne!(
+            Mode::Confirm(PendingAction::DiscardHunk),
+            Mode::Confirm(PendingAction::DiscardFile)
+        );
+        assert_ne!(
+            PendingAction::QuitWithPending(1),
+            PendingAction::QuitWithPending(2)
+        );
         assert_ne!(UndoEffect::Unstage, UndoEffect::ResetVerdictOnly);
 
         // Debug formatting touches every Debug impl.
