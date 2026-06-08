@@ -20,46 +20,52 @@ pub const MIN_GUTTER: usize = 4;
 /// How one text column is coloured. `fg = None` means "use syntax colours"
 /// (context rows). `bg = Some` fills the whole column — text *and* trailing
 /// padding — which is how the current hunk's changed lines become a band rather
-/// than just coloured text. `border = Some` is the accent the focused hunk paints
-/// onto its line-number gutter (and, inline, its `-`/`+` sign). `emphasis = Some`
-/// is the background patch that marks the intra-line changed characters — "the
-/// actual change" — under neutral text.
+/// than just coloured text. `gutter_bg`/`gutter_fg`, when set, paint the
+/// line-number gutter (and, inline, the `-`/`+` sign) as a darker band beside
+/// the line. `emphasis = Some` is the background patch that marks the intra-line
+/// changed characters — "the actual change" — under neutral text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CellTint {
     pub fg: Option<Color>,
     pub bg: Option<Color>,
-    pub border: Option<Color>,
+    pub gutter_bg: Option<Color>,
+    pub gutter_fg: Option<Color>,
     pub emphasis: Option<Color>,
 }
 
 impl CellTint {
-    /// Context text: syntax-coloured, no band, no border, nothing to emphasise.
+    /// Context text: syntax-coloured, no band, no gutter accent, nothing to
+    /// emphasise.
     pub fn plain() -> CellTint {
         CellTint {
             fg: None,
             bg: None,
-            border: None,
+            gutter_bg: None,
+            gutter_fg: None,
             emphasis: None,
         }
     }
 
-    /// An added cell. In the focused hunk it is a green band with neutral text
-    /// and a darker green gutter/sign accent; elsewhere it keeps the plain
-    /// green-on-default text of the wider diff. Either way its changed
-    /// characters take the added emphasis patch.
+    /// An added cell. In the focused hunk the line is a green band with neutral
+    /// text, the gutter+sign sit on a darker green band with a very light green
+    /// number/sign, and the changed characters take the added emphasis patch.
+    /// Off-cursor it keeps the plain green-on-default text of the wider diff,
+    /// still emphasising its changed characters.
     pub fn added(on_cursor: bool) -> CellTint {
         if on_cursor {
             CellTint {
                 fg: Some(theme::HIGHLIGHT_FG),
                 bg: Some(theme::ADDED_BG),
-                border: Some(theme::ADDED_BORDER),
+                gutter_bg: Some(theme::ADDED_GUTTER_BG),
+                gutter_fg: Some(theme::ADDED_GUTTER_FG),
                 emphasis: Some(theme::ADDED_EMPHASIS),
             }
         } else {
             CellTint {
                 fg: Some(theme::ADDED),
                 bg: None,
-                border: None,
+                gutter_bg: None,
+                gutter_fg: None,
                 emphasis: Some(theme::ADDED_EMPHASIS),
             }
         }
@@ -71,14 +77,16 @@ impl CellTint {
             CellTint {
                 fg: Some(theme::HIGHLIGHT_FG),
                 bg: Some(theme::REMOVED_BG),
-                border: Some(theme::REMOVED_BORDER),
+                gutter_bg: Some(theme::REMOVED_GUTTER_BG),
+                gutter_fg: Some(theme::REMOVED_GUTTER_FG),
                 emphasis: Some(theme::REMOVED_EMPHASIS),
             }
         } else {
             CellTint {
                 fg: Some(theme::REMOVED),
                 bg: None,
-                border: None,
+                gutter_bg: None,
+                gutter_fg: None,
                 emphasis: Some(theme::REMOVED_EMPHASIS),
             }
         }
@@ -110,11 +118,9 @@ pub fn cell_lines(
     if chars.is_empty() {
         return vec![blank_cell(col_width, tint.bg)];
     }
-    // Per-character base colours come from syntax only when there is no fg tint.
-    let colors = match tint.fg {
-        Some(_) => Vec::new(),
-        None => highlighter.char_colors(ext, text),
-    };
+    // Per-character syntax colours, always — even when the line has a tint, so
+    // comment characters can be dimmed below the surrounding code on a band too.
+    let colors = highlighter.char_colors(ext, text);
     let styles: Vec<Style> = (0..chars.len())
         .map(|i| char_style(i, tint, &colors, emphasis))
         .collect();
@@ -176,9 +182,16 @@ fn char_style(
             return Style::default().fg(theme::HIGHLIGHT_FG).bg(patch);
         }
     }
-    let color = match tint.fg {
-        Some(c) => c,
-        None => colors.get(i).copied().flatten().unwrap_or(theme::CONTEXT),
+    let syntax = colors.get(i).copied().flatten();
+    // Comments are dimmed below the surrounding code, on context *and* tinted
+    // lines (so they recede on green/red bands too).
+    let color = if syntax == Some(theme::COMMENT) {
+        theme::COMMENT
+    } else {
+        match tint.fg {
+            Some(c) => c,
+            None => syntax.unwrap_or(theme::CONTEXT),
+        }
     };
     let mut style = Style::default().fg(color);
     if let Some(bg) = tint.bg {
@@ -210,14 +223,14 @@ pub fn gutter_style() -> Style {
     Style::default().fg(theme::GUTTER)
 }
 
-/// Style for a line-number gutter. On the focused hunk's changed sides it bands
-/// the gutter and writes the line number in that side's `accent` colour, so the
-/// highlight and its accent run across the gutter; elsewhere it is neutral. A
-/// band with no accent falls back to a light, readable foreground.
-pub fn gutter_band_style(bg: Option<Color>, accent: Option<Color>) -> Style {
-    match bg {
+/// Style for a line-number gutter. On the focused hunk's changed sides the
+/// gutter sits on its own darker band (`gutter_bg`) with a light number
+/// (`gutter_fg`); elsewhere it is the neutral gutter colour. `gutter_bg` with
+/// no `gutter_fg` falls back to a light, readable foreground.
+pub fn gutter_band_style(gutter_bg: Option<Color>, gutter_fg: Option<Color>) -> Style {
+    match gutter_bg {
         Some(b) => Style::default()
-            .fg(accent.unwrap_or(theme::HIGHLIGHT_FG))
+            .fg(gutter_fg.unwrap_or(theme::HIGHLIGHT_FG))
             .bg(b),
         None => gutter_style(),
     }
@@ -422,14 +435,33 @@ mod tests {
     }
 
     #[test]
-    fn focused_tints_carry_a_gutter_sign_accent() {
-        // On the focused hunk the changed cells gain a darker gutter/sign accent;
-        // off-cursor and context cells carry none.
-        assert_eq!(CellTint::added(true).border, Some(theme::ADDED_BORDER));
-        assert_eq!(CellTint::removed(true).border, Some(theme::REMOVED_BORDER));
-        assert_eq!(CellTint::added(false).border, None);
-        assert_eq!(CellTint::removed(false).border, None);
-        assert_eq!(CellTint::plain().border, None);
+    fn focused_tints_carry_a_gutter_band_and_accent() {
+        // On the focused hunk the changed cells gain a darker gutter band with a
+        // light number/sign foreground; off-cursor and context cells carry none.
+        assert_eq!(
+            CellTint::added(true).gutter_bg,
+            Some(theme::ADDED_GUTTER_BG)
+        );
+        assert_eq!(
+            CellTint::added(true).gutter_fg,
+            Some(theme::ADDED_GUTTER_FG)
+        );
+        assert_eq!(
+            CellTint::removed(true).gutter_bg,
+            Some(theme::REMOVED_GUTTER_BG)
+        );
+        assert_eq!(
+            CellTint::removed(true).gutter_fg,
+            Some(theme::REMOVED_GUTTER_FG)
+        );
+        for off in [
+            CellTint::added(false),
+            CellTint::removed(false),
+            CellTint::plain(),
+        ] {
+            assert_eq!(off.gutter_bg, None);
+            assert_eq!(off.gutter_fg, None);
+        }
         // The emphasis colour rides along on changed cells regardless of focus;
         // context cells have nothing to emphasise.
         assert_eq!(CellTint::added(true).emphasis, Some(theme::ADDED_EMPHASIS));
@@ -451,13 +483,41 @@ mod tests {
         let neutral = gutter_band_style(None, None);
         assert_eq!(neutral.fg, Some(theme::GUTTER));
         assert_eq!(neutral.bg, None);
-        // A band with an accent → the accent as the line number on the band
-        // background, so the highlight and its accent run across the gutter.
-        let banded = gutter_band_style(Some(theme::ADDED_BG), Some(theme::ADDED_BORDER));
-        assert_eq!(banded.fg, Some(theme::ADDED_BORDER));
-        assert_eq!(banded.bg, Some(theme::ADDED_BG));
-        // A band with no accent falls back to a light, readable foreground.
-        let no_accent = gutter_band_style(Some(theme::REMOVED_BG), None);
+        // A gutter band → the gutter foreground over the gutter background, so
+        // the line number reads on its own darker band beside the line band.
+        let banded = gutter_band_style(Some(theme::ADDED_GUTTER_BG), Some(theme::ADDED_GUTTER_FG));
+        assert_eq!(banded.fg, Some(theme::ADDED_GUTTER_FG));
+        assert_eq!(banded.bg, Some(theme::ADDED_GUTTER_BG));
+        // A band with no fg falls back to a light, readable foreground.
+        let no_accent = gutter_band_style(Some(theme::REMOVED_GUTTER_BG), None);
         assert_eq!(no_accent.fg, Some(theme::HIGHLIGHT_FG));
+    }
+
+    #[test]
+    fn comments_recede_on_a_focused_band() {
+        // A focused added line whose entire text is a comment: the comment chars
+        // are dimmed to COMMENT (not HIGHLIGHT_FG), still on the added band.
+        let hl = Highlighter::new();
+        let lines = cell_lines(
+            "// banded comment",
+            CellTint::added(true),
+            &[],
+            &hl,
+            "rs",
+            30,
+        );
+        let textual: Vec<_> = lines[0]
+            .iter()
+            .filter(|s| !s.content.trim().is_empty())
+            .collect();
+        assert!(textual.iter().all(|s| s.style.fg == Some(theme::COMMENT)));
+        assert!(textual.iter().all(|s| s.style.bg == Some(theme::ADDED_BG)));
+        // An off-cursor removed comment is also dimmed (instead of all-red).
+        let lines = cell_lines("// drifting", CellTint::removed(false), &[], &hl, "rs", 30);
+        let textual: Vec<_> = lines[0]
+            .iter()
+            .filter(|s| !s.content.trim().is_empty())
+            .collect();
+        assert!(textual.iter().all(|s| s.style.fg == Some(theme::COMMENT)));
     }
 }

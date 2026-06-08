@@ -67,8 +67,8 @@ pub fn row_lines(
     // the sign) instead of the bar. The bar's background tracks the old column so
     // it sits flush with the (banded) old gutter.
     let border_bg = old_tint.bg;
-    let old_gutter_style = cell::gutter_band_style(old_tint.bg, old_tint.border);
-    let new_gutter_style = cell::gutter_band_style(new_tint.bg, new_tint.border);
+    let old_gutter_style = cell::gutter_band_style(old_tint.gutter_bg, old_tint.gutter_fg);
+    let new_gutter_style = cell::gutter_band_style(new_tint.gutter_bg, new_tint.gutter_fg);
     let mut lines = Vec::with_capacity(line_count);
     for i in 0..line_count {
         let first = i == 0;
@@ -240,39 +240,46 @@ mod tests {
     }
 
     #[test]
-    fn focused_hunk_bands_the_gutter_and_accents_the_line_number() {
+    fn focused_hunk_bands_the_gutter_with_its_own_darker_colours() {
         // Removed row on the cursor: the left bar is the cursor colour, and the
-        // old gutter (the span right after the bar) is banded red with the red
-        // accent as its line number.
+        // old gutter (the span right after the bar) sits on its own darker red
+        // band with the light red number.
         let lines = render(DiffRow::removed(4, "gone"), 40, true);
         let bar = &lines[0].spans[0];
         assert_eq!(bar.content.as_ref(), "▌");
         assert_eq!(bar.style.fg, Some(theme::CURSOR));
         let old_gutter = &lines[0].spans[1];
         assert!(old_gutter.content.contains('4'));
-        assert_eq!(old_gutter.style.bg, Some(theme::REMOVED_BG));
-        assert_eq!(old_gutter.style.fg, Some(theme::REMOVED_BORDER));
+        assert_eq!(old_gutter.style.bg, Some(theme::REMOVED_GUTTER_BG));
+        assert_eq!(old_gutter.style.fg, Some(theme::REMOVED_GUTTER_FG));
 
         // Added row: the bar still reads as the cursor colour, and the new gutter
-        // carries the green band and green accent.
+        // carries the darker green band with the light green number.
         let added = render(DiffRow::added(3, "fresh"), 40, true);
         assert_eq!(added[0].spans[0].style.fg, Some(theme::CURSOR));
         let new_gutter = added[0]
             .spans
             .iter()
-            .find(|s| s.style.bg == Some(theme::ADDED_BG) && s.content.contains('3'))
-            .expect("the new gutter is banded green");
-        assert_eq!(new_gutter.style.fg, Some(theme::ADDED_BORDER));
+            .find(|s| s.style.bg == Some(theme::ADDED_GUTTER_BG) && s.content.contains('3'))
+            .expect("the new gutter sits on its own darker green band");
+        assert_eq!(new_gutter.style.fg, Some(theme::ADDED_GUTTER_FG));
 
         // Modified row: bar is the cursor colour; each gutter takes its side's
-        // accent (red on the old side, green on the new).
+        // gutter band (red on the old side, green on the new).
         let modified = render(
             DiffRow::modified(2, 2, "old", "new", vec![], vec![]),
             60,
             true,
         );
         assert_eq!(modified[0].spans[0].style.fg, Some(theme::CURSOR));
-        assert_eq!(modified[0].spans[1].style.fg, Some(theme::REMOVED_BORDER));
+        assert_eq!(
+            modified[0].spans[1].style.bg,
+            Some(theme::REMOVED_GUTTER_BG)
+        );
+        assert_eq!(
+            modified[0].spans[1].style.fg,
+            Some(theme::REMOVED_GUTTER_FG)
+        );
     }
 
     #[test]
