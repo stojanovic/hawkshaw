@@ -19,6 +19,7 @@ fn alias_extension(ext: &str) -> &str {
     match ext {
         "mjs" | "cjs" | "jsx" => "js",
         "mts" | "cts" => "ts",
+        "jsonc" | "json5" => "json",
         other => other,
     }
 }
@@ -115,9 +116,12 @@ mod tests {
     #[test]
     fn highlights_the_supported_languages() {
         let h = Highlighter::new();
-        // Rust, Python, JavaScript, CSS ship in syntect's default pack;
-        // TypeScript/TSX come from `two-face`; .mjs/.cjs/.jsx/.mts/.cts are
-        // aliased to their canonical syntax so Node.js + JSX sources highlight.
+        // syntect's default pack covers Rust, Python, JavaScript, CSS, JSON,
+        // YAML, TOML, Markdown, HTML, Bash, Go, Java, C/C++, Ruby, SQL, etc.
+        // `two-face` adds TypeScript/TSX, SCSS, Dockerfile, GraphQL, Vue,
+        // Svelte, Protobuf, Terraform, Kotlin, Swift, Zig, Dart, Elixir and
+        // more. The remaining extensions are aliased to a sibling syntax so
+        // Node.js (.mjs/.cjs), JSX, and JSON-with-comments still highlight.
         for (ext, line) in [
             ("rs", "let x = 1;"),
             ("py", "x = 1"),
@@ -128,6 +132,33 @@ mod tests {
             ("ts", "const x: number = 1;"),
             ("tsx", "const x: JSX.Element = <div/>;"),
             ("css", ".a { color: red; }"),
+            ("scss", "$c: red; .a { color: $c; }"),
+            ("json", "{ \"a\": 1 }"),
+            ("jsonc", "{ \"a\": 1 } // note"),
+            ("yaml", "a: 1"),
+            ("yml", "a: 1"),
+            ("toml", "a = 1"),
+            ("md", "# heading"),
+            ("html", "<div class=\"a\">x</div>"),
+            ("xml", "<a b=\"c\"/>"),
+            ("sh", "echo hi"),
+            ("bash", "echo hi"),
+            ("go", "package main"),
+            ("java", "class A {}"),
+            ("c", "int main(void){return 0;}"),
+            ("cpp", "int main(){return 0;}"),
+            ("rb", "def a; end"),
+            ("sql", "SELECT 1;"),
+            ("kt", "fun a() {}"),
+            ("swift", "let x = 1"),
+            ("graphql", "type A { id: ID! }"),
+            ("vue", "<template><div/></template>"),
+            ("svelte", "<script>let x = 1;</script>"),
+            ("proto", "message A { int32 id = 1; }"),
+            ("tf", "resource \"a\" \"b\" {}"),
+            ("lua", "local a = 1"),
+            ("dart", "void main() {}"),
+            ("ex", "defmodule A do end"),
         ] {
             let colors = h.char_colors(ext, line);
             assert_eq!(colors.len(), line.chars().count(), "{ext} length");
