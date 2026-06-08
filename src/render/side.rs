@@ -62,6 +62,15 @@ pub fn row_lines(
     // Continuation/filler lines for the shorter column keep that side's band.
     let old_blank = cell::blank_cell(col_width, old_tint.bg);
     let new_blank = cell::blank_cell(col_width, new_tint.bg);
+    // Left-margin accent for the focused hunk: the old (left) column's border
+    // colour takes precedence — so a removal or modification reads red — falling
+    // back to the new side for a pure addition, and to the cursor colour on the
+    // hunk's context rows. Its background tracks the old column so the bar sits
+    // flush with the (now banded) old gutter.
+    let border_fg = old_tint.border.or(new_tint.border).unwrap_or(theme::CURSOR);
+    let border_bg = old_tint.bg;
+    let old_gutter_style = cell::gutter_band_style(old_tint.bg);
+    let new_gutter_style = cell::gutter_band_style(new_tint.bg);
     let mut lines = Vec::with_capacity(line_count);
     for i in 0..line_count {
         let first = i == 0;
@@ -76,10 +85,14 @@ pub fn row_lines(
         } else {
             cell::blank_gutter(gutter_w)
         };
+        let mut bar_style = Style::default().fg(border_fg);
+        if let Some(bg) = border_bg {
+            bar_style = bar_style.bg(bg);
+        }
 
         let mut spans = vec![
-            Span::styled(cursor.to_string(), Style::default().fg(theme::CURSOR)),
-            Span::styled(old_gutter, cell::gutter_style()),
+            Span::styled(cursor.to_string(), bar_style),
+            Span::styled(old_gutter, old_gutter_style),
         ];
         spans.extend(
             old_cells
@@ -88,7 +101,7 @@ pub fn row_lines(
                 .unwrap_or_else(|| old_blank.clone()),
         );
         spans.push(Span::styled(" │ ".to_string(), cell::gutter_style()));
-        spans.push(Span::styled(new_gutter, cell::gutter_style()));
+        spans.push(Span::styled(new_gutter, new_gutter_style));
         spans.extend(
             new_cells
                 .get(i)
@@ -223,6 +236,43 @@ mod tests {
         let line = &render(row, 60, true)[0];
         assert!(has_bg(line, theme::REMOVED_BG));
         assert!(has_bg(line, theme::ADDED_BG));
+    }
+
+    #[test]
+    fn focused_hunk_bands_the_gutter_and_colours_the_border() {
+        // Removed row on the cursor: the old gutter (the span right after the
+        // bar) is banded red, and the left bar takes the darker red border.
+        let lines = render(DiffRow::removed(4, "gone"), 40, true);
+        let bar = &lines[0].spans[0];
+        assert_eq!(bar.content.as_ref(), "▌");
+        assert_eq!(bar.style.fg, Some(theme::REMOVED_BORDER));
+        let old_gutter = &lines[0].spans[1];
+        assert!(old_gutter.content.contains('4'));
+        assert_eq!(old_gutter.style.bg, Some(theme::REMOVED_BG));
+
+        // Added row: the change lives on the new side, so the border is green
+        // even though the old (left) column stays neutral.
+        let added = render(DiffRow::added(3, "fresh"), 40, true);
+        assert_eq!(added[0].spans[0].style.fg, Some(theme::ADDED_BORDER));
+
+        // Modified row: the left column takes precedence, so the bar reads red.
+        let modified = render(
+            DiffRow::modified(2, 2, "old", "new", vec![], vec![]),
+            60,
+            true,
+        );
+        assert_eq!(modified[0].spans[0].style.fg, Some(theme::REMOVED_BORDER));
+    }
+
+    #[test]
+    fn focused_context_row_keeps_the_cursor_coloured_bar() {
+        // A context row inside the focused hunk still shows the bar, in the
+        // cursor colour (it carries no red/green band).
+        let lines = render(DiffRow::context(7, 9, "let x = 1;"), 60, true);
+        let bar = &lines[0].spans[0];
+        assert_eq!(bar.content.as_ref(), "▌");
+        assert_eq!(bar.style.fg, Some(theme::CURSOR));
+        assert_eq!(bar.style.bg, None);
     }
 
     #[test]

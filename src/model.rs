@@ -141,6 +141,16 @@ impl DiffRow {
             new_spans,
         }
     }
+
+    /// How many inline sub-lines this row occupies: two for a `Modified` row
+    /// (shown as a removal stacked with an addition), one otherwise. Drives
+    /// inline-view scroll accounting so every sub-line is reachable.
+    pub fn inline_subs(&self) -> usize {
+        match self.kind {
+            RowKind::Modified => 2,
+            _ => 1,
+        }
+    }
 }
 
 /// A contiguous block of change within a file — the unit of decision. Carries
@@ -218,6 +228,36 @@ impl FileEntry {
     /// scroll a hunk into view. Clamped to the row count for out-of-range idx.
     pub fn hunk_row_offset(&self, hunk_idx: usize) -> usize {
         self.hunks.iter().take(hunk_idx).map(|h| h.rows.len()).sum()
+    }
+
+    /// Total scroll units for a view: visual rows for split, inline sub-lines
+    /// (modified rows counting twice) for inline. Scroll, clamping and hunk jumps
+    /// are all measured in these so each view's content is fully reachable.
+    pub fn scroll_units(&self, view: ViewMode) -> usize {
+        match view {
+            ViewMode::Split => self.total_rows(),
+            ViewMode::Inline => self
+                .hunks
+                .iter()
+                .flat_map(|h| &h.rows)
+                .map(DiffRow::inline_subs)
+                .sum(),
+        }
+    }
+
+    /// The scroll-unit offset at which a hunk begins, in the given view's units.
+    /// Clamped to the file's units for an out-of-range index.
+    pub fn hunk_scroll_offset(&self, view: ViewMode, hunk_idx: usize) -> usize {
+        match view {
+            ViewMode::Split => self.hunk_row_offset(hunk_idx),
+            ViewMode::Inline => self
+                .hunks
+                .iter()
+                .take(hunk_idx)
+                .flat_map(|h| &h.rows)
+                .map(DiffRow::inline_subs)
+                .sum(),
+        }
     }
 }
 
@@ -365,10 +405,16 @@ impl App {
         self.current_file().map_or(0, FileEntry::total_rows)
     }
 
+    /// Scroll units for the current file in the active view (0 for an empty app).
+    pub fn current_scroll_units(&self) -> usize {
+        self.current_file().map_or(0, |f| f.scroll_units(self.view))
+    }
+
     /// Clamp `scroll` so the visible window of `body_height` rows stays within
-    /// the current file's row list (pseudocode §4).
+    /// the current file's content, in the active view's scroll units
+    /// (pseudocode §4).
     pub fn clamp_scroll(&mut self, body_height: usize) {
-        let max_scroll = self.current_total_rows().saturating_sub(body_height);
+        let max_scroll = self.current_scroll_units().saturating_sub(body_height);
         if self.scroll > max_scroll {
             self.scroll = max_scroll;
         }
@@ -384,8 +430,9 @@ impl App {
             return;
         }
         let idx = hunk_idx.min(file.hunks.len() - 1);
+        let offset = file.hunk_scroll_offset(self.view, idx);
         self.cur_hunk = idx;
-        self.scroll = file.hunk_row_offset(idx);
+        self.scroll = offset;
     }
 
     /// Move focus to `file_idx`, resetting to its first hunk and top of file.
@@ -569,6 +616,73 @@ mod tests {
         assert_eq!(f.hunk_row_offset(1), 3);
         // Out-of-range hunk index sums all rows.
         assert_eq!(f.hunk_row_offset(99), 4);
+    }
+
+    #[test]
+    fn inline_subs_count_modified_rows_twice() {
+        assert_eq!(DiffRow::context(1, 1, "x").inline_subs(), 1);
+        assert_eq!(DiffRow::added(1, "x").inline_subs(), 1);
+        assert_eq!(DiffRow::removed(1, "x").inline_subs(), 1);
+        assert_eq!(
+            DiffRow::modified(1, 1, "a", "b", vec![], vec![]).inline_subs(),
+            2
+        );
+    }
+
+    #[test]
+    fn scroll_units_and_offsets_differ_between_views() {
+        // h0: a context row + a modified row (two inline sub-lines); h1: an add.
+        let h0 = Hunk::new(
+            1,
+            1,
+            vec![
+                DiffRow::context(1, 1, "ctx"),
+                DiffRow::modified(2, 2, "old", "new", vec![], vec![]),
+            ],
+            "p0",
+        );
+        let h1 = Hunk::new(10, 10, vec![DiffRow::added(11, "extra")], "p1");
+        let file = FileEntry::new("m.rs", FileStatus::Modified, vec![h0, h1]);
+
+        // Split counts rows; inline counts the modified row as two sub-lines.
+        assert_eq!(file.scroll_units(ViewMode::Split), 3);
+        assert_eq!(file.scroll_units(ViewMode::Inline), 4);
+
+        // Hunk 1 begins after h0: 2 rows (split) but 3 sub-lines (inline).
+        assert_eq!(file.hunk_scroll_offset(ViewMode::Split, 1), 2);
+        assert_eq!(file.hunk_scroll_offset(ViewMode::Inline, 1), 3);
+        // Offset 0 is the top in either view.
+        assert_eq!(file.hunk_scroll_offset(ViewMode::Inline, 0), 0);
+    }
+
+    #[test]
+    fn scroll_accounting_is_view_aware_on_the_app() {
+        let h0 = Hunk::new(
+            1,
+            1,
+            vec![DiffRow::modified(1, 1, "old", "new", vec![], vec![])],
+            "p0",
+        );
+        let h1 = Hunk::new(5, 5, vec![DiffRow::added(5, "extra")], "p1");
+        let mut app = App::new(vec![FileEntry::new(
+            "m.rs",
+            FileStatus::Modified,
+            vec![h0, h1],
+        )]);
+
+        // Split: 2 rows total; inline: 3 sub-lines total (the modified row → 2).
+        assert_eq!(app.current_scroll_units(), 2); // default view is split
+        app.view = ViewMode::Inline;
+        assert_eq!(app.current_scroll_units(), 3);
+
+        // goto_hunk in inline lands on the hunk's sub-line offset (modified = 2).
+        app.goto_hunk(1);
+        assert_eq!(app.scroll, 2);
+
+        // clamp uses inline units: max_scroll = 3 − body 1 = 2.
+        app.scroll = 99;
+        app.clamp_scroll(1);
+        assert_eq!(app.scroll, 2);
     }
 
     #[test]

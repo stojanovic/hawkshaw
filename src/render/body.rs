@@ -13,7 +13,7 @@ use ratatui::Frame;
 use super::cell::MIN_GUTTER;
 use super::highlight::Highlighter;
 use super::{inline, side};
-use crate::model::{App, FileEntry, FlatRow, ViewMode};
+use crate::model::{App, DiffRow, FileEntry, FlatRow, RowKind, ViewMode};
 
 /// Draw the body region: the visible window of the current file's rows, laid
 /// out side by side with syntax highlighting.
@@ -22,10 +22,14 @@ pub fn draw_body(frame: &mut Frame, area: Rect, app: &App, highlighter: &Highlig
     frame.render_widget(Paragraph::new(lines), area);
 }
 
-/// Build styled side-by-side lines for just enough rows to fill a `height`-row
-/// viewport, starting at the clamped scroll position. Rows are walked lazily
-/// hunk by hunk — no full per-file row list is materialized, so cost is
-/// O(viewport + hunks skipped), not O(file rows).
+/// Build styled lines for just enough rows to fill a `height`-row viewport,
+/// starting at the clamped scroll position. Rows are walked lazily hunk by hunk —
+/// no full per-file row list is materialized, so cost is O(viewport + hunks
+/// skipped + the size of any change run on screen), not O(file rows).
+///
+/// Scroll is measured in the active view's units (visual rows for split, inline
+/// sub-lines for inline — a modified row is two), so the inline view's regrouped
+/// content stays fully reachable.
 fn visible_lines(
     app: &App,
     width: usize,
@@ -35,7 +39,7 @@ fn visible_lines(
     let Some(file) = app.current_file() else {
         return Vec::new();
     };
-    let total = file.total_rows();
+    let total = file.scroll_units(app.view);
     if height == 0 || total == 0 {
         return Vec::new();
     }
@@ -57,31 +61,94 @@ fn visible_lines(
     let scroll = app.scroll.min(max_scroll);
 
     let mut lines = Vec::new();
-    let mut row_index = 0;
+    // Running scroll-unit index (visual rows for split, inline sub-lines for
+    // inline), kept in step with `scroll_units` so the window math lines up.
+    let mut unit = 0;
     'outer: for (hunk_idx, hunk) in file.hunks.iter().enumerate() {
+        let hunk_units = match app.view {
+            ViewMode::Split => hunk.rows.len(),
+            ViewMode::Inline => hunk.rows.iter().map(DiffRow::inline_subs).sum(),
+        };
         // Skip whole hunks that lie entirely above the window.
-        if row_index + hunk.rows.len() <= scroll {
-            row_index += hunk.rows.len();
+        if unit + hunk_units <= scroll {
+            unit += hunk_units;
             continue;
         }
         let on_cursor = hunk_idx == app.cur_hunk;
-        for row in &hunk.rows {
-            if row_index >= scroll {
-                if lines.len() >= height {
-                    break 'outer;
+        match app.view {
+            ViewMode::Split => {
+                for row in &hunk.rows {
+                    if unit >= scroll {
+                        if lines.len() >= height {
+                            break 'outer;
+                        }
+                        let fr = FlatRow { hunk_idx, row };
+                        lines.extend(side::row_lines(
+                            &fr,
+                            col_width,
+                            on_cursor,
+                            highlighter,
+                            ext,
+                            gutter_w,
+                        ));
+                    }
+                    unit += 1;
                 }
-                let fr = FlatRow { hunk_idx, row };
-                let visual = match app.view {
-                    ViewMode::Split => {
-                        side::row_lines(&fr, col_width, on_cursor, highlighter, ext, gutter_w)
-                    }
-                    ViewMode::Inline => {
-                        inline::row_lines(&fr, col_width, on_cursor, highlighter, ext, gutter_w)
-                    }
-                };
-                lines.extend(visual);
             }
-            row_index += 1;
+            // Inline regroups each run of changed rows (every removal, then every
+            // addition); context rows pass through one at a time, keeping the walk
+            // lazy across the long context blocks of a big file.
+            ViewMode::Inline => {
+                let mut i = 0;
+                while i < hunk.rows.len() {
+                    let row = &hunk.rows[i];
+                    if row.kind == RowKind::Context {
+                        if unit >= scroll {
+                            if lines.len() >= height {
+                                break 'outer;
+                            }
+                            let fr = FlatRow { hunk_idx, row };
+                            lines.extend(inline::row_lines(
+                                &fr,
+                                col_width,
+                                on_cursor,
+                                highlighter,
+                                ext,
+                                gutter_w,
+                            ));
+                        }
+                        unit += 1;
+                        i += 1;
+                    } else {
+                        let mut j = i;
+                        while j < hunk.rows.len() && hunk.rows[j].kind != RowKind::Context {
+                            j += 1;
+                        }
+                        let run = &hunk.rows[i..j];
+                        let run_units: usize = run.iter().map(DiffRow::inline_subs).sum();
+                        if unit + run_units > scroll {
+                            if lines.len() >= height {
+                                break 'outer;
+                            }
+                            let window = inline::RunWindow {
+                                skip: scroll.saturating_sub(unit),
+                                budget: height - lines.len(),
+                            };
+                            lines.extend(inline::run_lines(
+                                run,
+                                col_width,
+                                on_cursor,
+                                highlighter,
+                                ext,
+                                gutter_w,
+                                window,
+                            ));
+                        }
+                        unit += run_units;
+                        i = j;
+                    }
+                }
+            }
         }
     }
     // A row near the bottom may have wrapped past the edge; clip to the window.
@@ -235,6 +302,117 @@ mod tests {
         assert_eq!(out.len(), 2);
         assert!(line_text(&out[0]).contains("- old line"));
         assert!(line_text(&out[1]).contains("+ new line"));
+    }
+
+    #[test]
+    fn inline_groups_a_run_of_modified_rows_part_by_part() {
+        // Two adjacent modified rows render as both removals, then both additions
+        // — not interleaved row by row.
+        let rows = vec![
+            DiffRow::modified(1, 1, "a old", "a new", vec![], vec![]),
+            DiffRow::modified(2, 2, "b old", "b new", vec![], vec![]),
+        ];
+        let mut app = file_with(rows);
+        app.view = ViewMode::Inline;
+        let t: Vec<String> = lines(&app, 120, 10).iter().map(line_text).collect();
+        assert_eq!(t.len(), 4);
+        assert!(t[0].contains("- a old"));
+        assert!(t[1].contains("- b old"));
+        assert!(t[2].contains("+ a new"));
+        assert!(t[3].contains("+ b new"));
+    }
+
+    #[test]
+    fn inline_walks_context_lazily_then_groups_the_change() {
+        // Context above the window is skipped one row at a time; the change run
+        // is then grouped from the scrolled position.
+        let mut rows: Vec<DiffRow> = (0..5)
+            .map(|i| DiffRow::context(i + 1, i + 1, format!("c{i}")))
+            .collect();
+        rows.push(DiffRow::modified(6, 6, "old", "new", vec![], vec![]));
+        let mut app = file_with(rows);
+        app.view = ViewMode::Inline;
+        app.scroll = 3; // skip c0..c2
+        let t: Vec<String> = lines(&app, 120, 4).iter().map(line_text).collect();
+        assert!(t[0].contains("c3"));
+        assert!(t[1].contains("c4"));
+        assert!(t[2].contains("- old"));
+        assert!(t[3].contains("+ new"));
+    }
+
+    #[test]
+    fn inline_skips_a_change_run_scrolled_above_the_window() {
+        let rows = vec![
+            DiffRow::modified(1, 1, "m old", "m new", vec![], vec![]),
+            DiffRow::context(2, 2, "c0"),
+            DiffRow::context(3, 3, "c1"),
+            DiffRow::added(4, "a0"),
+        ];
+        let mut app = file_with(rows);
+        app.view = ViewMode::Inline;
+        app.scroll = 3; // past the modified run (2 sub-lines) and c0
+        let t: Vec<String> = lines(&app, 120, 2).iter().map(line_text).collect();
+        assert!(t[0].contains("c1"));
+        assert!(t.iter().any(|l| l.contains("+ a0")));
+        assert!(!t.iter().any(|l| l.contains("m old")));
+    }
+
+    #[test]
+    fn inline_additions_are_reachable_by_scrolling_a_tall_run() {
+        // A change run taller than the viewport: scrolling past the removals
+        // reveals the additions — only possible because scroll counts sub-lines.
+        let rows: Vec<DiffRow> = (0..10)
+            .map(|i| {
+                DiffRow::modified(
+                    i + 1,
+                    i + 1,
+                    format!("o{i}"),
+                    format!("n{i}"),
+                    vec![],
+                    vec![],
+                )
+            })
+            .collect();
+        let mut app = file_with(rows);
+        app.view = ViewMode::Inline;
+        // 10 modified rows → 20 sub-lines: 10 removals then 10 additions.
+        app.scroll = 12; // past all removals, into the additions
+        let t: Vec<String> = lines(&app, 120, 4).iter().map(line_text).collect();
+        assert!(
+            t.iter().all(|l| l.contains('+')),
+            "only additions remain: {t:?}"
+        );
+        assert!(t[0].contains("+ n2"));
+    }
+
+    #[test]
+    fn inline_caps_a_context_block_at_the_viewport_height() {
+        let rows: Vec<DiffRow> = (0..20)
+            .map(|i| DiffRow::context(i + 1, i + 1, format!("c{i}")))
+            .collect();
+        let mut app = file_with(rows);
+        app.view = ViewMode::Inline;
+        assert_eq!(lines(&app, 120, 5).len(), 5);
+    }
+
+    #[test]
+    fn inline_stops_at_height_when_a_later_run_would_overflow() {
+        let h0 = Hunk::new(
+            1,
+            1,
+            (0..8)
+                .map(|i| DiffRow::added(i + 1, format!("a{i}")))
+                .collect(),
+            "p0",
+        );
+        let h1 = Hunk::new(20, 20, vec![DiffRow::added(20, "later")], "p1");
+        let mut app = App::new(vec![FileEntry::new(
+            "f.rs",
+            FileStatus::Modified,
+            vec![h0, h1],
+        )]);
+        app.view = ViewMode::Inline;
+        assert_eq!(lines(&app, 120, 5).len(), 5);
     }
 
     #[test]
