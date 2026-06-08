@@ -10,7 +10,7 @@ use crate::model::{FileStatus, PendingAction};
 use crate::theme;
 
 const HELP: &[&str] = &[
-    "triage — keys",
+    "hawkshaw — keys",
     "",
     "  j / k        scroll line        J / K   prev/next hunk",
     "  Ctrl-d / u   half page          h / l   prev/next file",

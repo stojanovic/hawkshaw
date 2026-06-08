@@ -2,9 +2,9 @@
 
 mod support;
 
+use hawkshaw::git::Repo;
+use hawkshaw::model::{FileStatus, RowKind};
 use support::{entry, paths_of, Scratch};
-use triage::git::Repo;
-use triage::model::{FileStatus, RowKind};
 
 #[test]
 fn clean_tree_yields_empty_snapshot() {

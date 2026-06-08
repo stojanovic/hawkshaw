@@ -4,9 +4,9 @@
 
 mod support;
 
+use hawkshaw::git::{Repo, VerdictApply};
+use hawkshaw::model::FileStatus;
 use support::Scratch;
-use triage::git::{Repo, VerdictApply};
-use triage::model::FileStatus;
 
 // 16 lines so two edits (lines 2 and 14) sit in separate hunks under the
 // default 3-line context (their context windows do not touch).

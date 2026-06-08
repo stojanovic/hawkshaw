@@ -10,10 +10,10 @@ use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 use ratatui::backend::TestBackend;
 use ratatui::Terminal;
 
+use hawkshaw::app_loop::{run, summary_line, EventSource};
+use hawkshaw::git::Repo;
+use hawkshaw::model::App;
 use support::Scratch;
-use triage::app_loop::{run, summary_line, EventSource};
-use triage::git::Repo;
-use triage::model::App;
 
 struct Script(VecDeque<Event>);
 

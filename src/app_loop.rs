@@ -158,7 +158,7 @@ mod tests {
         // A frame was drawn at least once (empty tree → clean-tree header).
         let buf = term.backend().buffer().clone();
         let text: String = buf.content().iter().map(|c| c.symbol()).collect();
-        assert!(text.contains("triage"));
+        assert!(text.contains("hawkshaw"));
     }
 
     #[test]

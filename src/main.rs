@@ -3,7 +3,7 @@
 //! This is the one place that touches the real terminal and the real event
 //! stream, so it is intentionally kept to glue only and is **excluded from the
 //! coverage gate** (see `.github/workflows/ci.yml`). All testable logic lives in
-//! the `triage` library.
+//! the `hawkshaw` library.
 
 use std::io;
 
@@ -15,10 +15,10 @@ use crossterm::terminal::{
 use ratatui::backend::CrosstermBackend;
 use ratatui::Terminal;
 
-use triage::app_loop::{run, summary_line, EventSource};
-use triage::git::Repo;
-use triage::model::App;
-use triage::terminal::{TerminalControl, TerminalGuard};
+use hawkshaw::app_loop::{run, summary_line, EventSource};
+use hawkshaw::git::Repo;
+use hawkshaw::model::App;
+use hawkshaw::terminal::{TerminalControl, TerminalGuard};
 
 /// Real raw-mode + alternate-screen control via crossterm.
 struct CrosstermControl;
@@ -45,12 +45,12 @@ impl EventSource for CrosstermEvents {
 }
 
 const USAGE: &str = "\
-triage — review unstaged git changes one hunk at a time
+hawkshaw — review unstaged git changes one hunk at a time
 
 USAGE:
-    triage            review the current repository's working tree
-    triage --help     show this help
-    triage --version  show the version
+    hawkshaw            review the current repository's working tree
+    hawkshaw --help     show this help
+    hawkshaw --version  show the version
 
 KEYS (also available in-app via ?):
     j/k scroll   J/K hunk   h/l file   g/G top/bottom   Ctrl-d/u half page
@@ -63,7 +63,7 @@ A wide terminal (>=120 cols) is recommended for the side-by-side view.
 fn main() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|a| a == "--version" || a == "-V") {
-        println!("triage {}", triage::version());
+        println!("hawkshaw {}", hawkshaw::version());
         return Ok(());
     }
     if args.iter().any(|a| a == "--help" || a == "-h") {
@@ -74,7 +74,7 @@ fn main() -> anyhow::Result<()> {
     let repo = Repo::open(".")?;
     let files = repo.snapshot()?;
     if files.is_empty() {
-        println!("nothing to triage — working tree clean");
+        println!("nothing to review — working tree clean");
         return Ok(());
     }
     let mut app = App::new(files);

@@ -51,7 +51,7 @@ fn draw_header(frame: &mut Frame, area: Rect, app: &App) {
             app.cur_hunk + 1,
             file.hunks.len().max(1),
         ),
-        None => " triage — working tree clean".to_string(),
+        None => " hawkshaw — working tree clean".to_string(),
     };
     let style = Style::default()
         .fg(theme::HEADER_FG)

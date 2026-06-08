@@ -1,18 +1,18 @@
 [package]
-name = "triage"
+name = "hawkshaw"
 version = "0.1.0"
 edition = "2021"
-description = "Focused, fullscreen, side-by-side git review tool for triaging unstaged changes hunk by hunk"
+description = "Focused, fullscreen, side-by-side git review tool for reviewing unstaged changes hunk by hunk"
 license = "MIT"
 repository = "https://github.com/stojanovic/hawkshaw"
 readme = "README.md"
 
 [[bin]]
-name = "triage"
+name = "hawkshaw"
 path = "src/main.rs"
 
 [lib]
-name = "triage"
+name = "hawkshaw"
 path = "src/lib.rs"
 
 [dependencies]

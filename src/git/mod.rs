@@ -1,7 +1,7 @@
 //! Git layer: reading the working tree into the model, and (in the apply step)
 //! writing verdicts back to the index and working tree.
 //!
-//! Wraps `git2` (libgit2). The spec scopes triage to **unstaged** work only:
+//! Wraps `git2` (libgit2). The spec scopes hawkshaw to **unstaged** work only:
 //! modified, untracked, and deleted files; already-staged files are ignored
 //! entirely.
 

@@ -1,4 +1,4 @@
-//! `triage` — a focused, fullscreen, side-by-side git review tool.
+//! `hawkshaw` — a focused, fullscreen, side-by-side git review tool.
 //!
 //! The crate is split into a thin binary (`src/main.rs`) and this library so
 //! that every piece of logic is reachable from tests without driving a real

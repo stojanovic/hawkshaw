@@ -69,7 +69,7 @@ impl Scratch {
         index.write().expect("index write");
         let tree_id = index.write_tree().expect("write_tree");
         let tree = self.repo.find_tree(tree_id).expect("find_tree");
-        let sig = Signature::now("Triage Test", "test@example.com").expect("signature");
+        let sig = Signature::now("Hawkshaw Test", "test@example.com").expect("signature");
         let parents = match self.repo.head().ok().and_then(|h| h.target()) {
             Some(oid) => vec![self.repo.find_commit(oid).expect("parent commit")],
             None => vec![],
@@ -112,7 +112,7 @@ impl Default for Scratch {
 }
 
 /// Convenience: the relative paths of a snapshot's entries.
-pub fn paths_of(entries: &[triage::model::FileEntry]) -> Vec<String> {
+pub fn paths_of(entries: &[hawkshaw::model::FileEntry]) -> Vec<String> {
     entries
         .iter()
         .map(|e| e.path.to_string_lossy().into_owned())
@@ -121,9 +121,9 @@ pub fn paths_of(entries: &[triage::model::FileEntry]) -> Vec<String> {
 
 /// Convenience: find the entry for a given relative path.
 pub fn entry<'a>(
-    entries: &'a [triage::model::FileEntry],
+    entries: &'a [hawkshaw::model::FileEntry],
     rel: &str,
-) -> &'a triage::model::FileEntry {
+) -> &'a hawkshaw::model::FileEntry {
     entries
         .iter()
         .find(|e| e.path.to_string_lossy() == rel)

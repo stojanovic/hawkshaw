@@ -1,6 +1,6 @@
-# triage
+# hawkshaw
 
-A focused, fullscreen, **side-by-side** git review tool. `triage` walks you
+A focused, fullscreen, **side-by-side** git review tool. `hawkshaw` walks you
 through the *unstaged* changes in a working tree — one file at a time — and lets
 you render a verdict on each **hunk** before committing. When it exits, the
 index is staged exactly as you decided and you run `git commit` yourself.
@@ -13,7 +13,7 @@ Just reading the change and deciding on it, with vim/`bat` muscle memory.
 AI-assisted coding produces large diffs that a human must review. The usual
 terminal tools sit at two unhelpful extremes — full git TUIs (lazygit, gitui)
 are busy general-purpose clients, while `git diff` / `git add -p` have no real
-scrolling or fullscreen reading mode. `triage` is built for exactly one job:
+scrolling or fullscreen reading mode. `hawkshaw` is built for exactly one job:
 reviewing a big diff, hunk by hunk, fast.
 
 ## Install
@@ -27,7 +27,7 @@ cargo install --path .
 Run inside a git repository:
 
 ```sh
-triage
+hawkshaw
 ```
 
 It snapshots the working tree at launch (modified, untracked, and deleted
@@ -36,8 +36,8 @@ fullscreen, and applies your verdicts to the index as you make them. A wide
 terminal (**≥ 120 columns**) is recommended for the side-by-side view.
 
 ```sh
-triage --help      # keymap and options
-triage --version
+hawkshaw --help      # keymap and options
+hawkshaw --version
 ```
 
 ## Keys

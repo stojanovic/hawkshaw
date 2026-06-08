@@ -8,7 +8,7 @@
 
 use std::path::PathBuf;
 
-/// The git status of a file in scope for triage. Already-staged files are out
+/// The git status of a file in scope for review. Already-staged files are out
 /// of scope and never represented here (see spec "Scope of files shown").
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FileStatus {
