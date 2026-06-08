@@ -1,0 +1,156 @@
+//! Rendering: header + virtualized body + footer (pseudocode §4). Overlays
+//! (help / confirm) and the side-by-side body are layered in by later steps.
+
+mod body;
+mod highlight;
+mod overlay;
+mod side;
+
+pub use highlight::Highlighter;
+
+use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::style::{Modifier, Style};
+use ratatui::widgets::Paragraph;
+use ratatui::Frame;
+
+use crate::model::{App, FileStatus, Mode};
+use crate::theme;
+
+/// Draw a full frame: header, body, footer, and any active modal overlay.
+pub fn render(frame: &mut Frame, app: &App, highlighter: &Highlighter) {
+    let chunks = Layout::vertical([
+        Constraint::Length(1),
+        Constraint::Min(0),
+        Constraint::Length(1),
+    ])
+    .split(frame.area());
+    draw_header(frame, chunks[0], app);
+    body::draw_body(frame, chunks[1], app, highlighter);
+    draw_footer(frame, chunks[2], app);
+
+    match app.mode {
+        Mode::Help => overlay::draw_help(frame),
+        Mode::Confirm(action) => {
+            let status = app
+                .current_file()
+                .map_or(FileStatus::Modified, |f| f.status);
+            overlay::draw_confirm(frame, action, status);
+        }
+        Mode::Review => {}
+    }
+}
+
+fn draw_header(frame: &mut Frame, area: Rect, app: &App) {
+    let text = match app.current_file() {
+        Some(file) => format!(
+            " {}  [{}]   file {}/{}   ·   hunk {}/{}",
+            file.path.display(),
+            status_label(file.status),
+            app.cur_file + 1,
+            app.files.len(),
+            app.cur_hunk + 1,
+            file.hunks.len().max(1),
+        ),
+        None => " hawkshaw — working tree clean".to_string(),
+    };
+    let style = Style::default()
+        .fg(theme::HEADER_FG)
+        .bg(theme::HEADER_BG)
+        .add_modifier(Modifier::BOLD);
+    frame.render_widget(Paragraph::new(text).style(style), area);
+}
+
+fn draw_footer(frame: &mut Frame, area: Rect, _app: &App) {
+    let hint = " j/k scroll · J/K hunk · h/l file · y stage · n skip · dd discard · u undo · ? help · q quit";
+    frame.render_widget(
+        Paragraph::new(hint).style(Style::default().fg(theme::GUTTER)),
+        area,
+    );
+}
+
+fn status_label(status: FileStatus) -> &'static str {
+    match status {
+        FileStatus::Modified => "modified",
+        FileStatus::Untracked => "untracked",
+        FileStatus::Deleted => "deleted",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{DiffRow, FileEntry, Hunk, Mode, PendingAction};
+    use ratatui::backend::TestBackend;
+    use ratatui::Terminal;
+
+    fn buffer_text(app: &App, w: u16, h: u16) -> String {
+        let hl = Highlighter::new();
+        let mut term = Terminal::new(TestBackend::new(w, h)).unwrap();
+        term.draw(|f| render(f, app, &hl)).unwrap();
+        term.backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|c| c.symbol())
+            .collect()
+    }
+
+    fn modified_app() -> App {
+        let hunk = Hunk::new(1, 1, vec![DiffRow::added(1, "new line here")], "patch");
+        App::new(vec![FileEntry::new(
+            "src/x.rs",
+            FileStatus::Modified,
+            vec![hunk],
+        )])
+    }
+
+    #[test]
+    fn header_shows_path_status_and_counts() {
+        let text = buffer_text(&modified_app(), 80, 6);
+        assert!(text.contains("src/x.rs"));
+        assert!(text.contains("modified"));
+        assert!(text.contains("file 1/1"));
+        assert!(text.contains("hunk 1/1"));
+    }
+
+    #[test]
+    fn body_and_footer_are_drawn() {
+        let text = buffer_text(&modified_app(), 120, 6);
+        assert!(text.contains("new line here")); // body
+        assert!(text.contains("q quit")); // footer (needs the wide layout)
+    }
+
+    #[test]
+    fn empty_app_shows_clean_tree_header() {
+        let text = buffer_text(&App::new(vec![]), 60, 4);
+        assert!(text.contains("working tree clean"));
+    }
+
+    #[test]
+    fn help_mode_draws_the_help_overlay() {
+        let mut app = modified_app();
+        app.mode = Mode::Help;
+        assert!(buffer_text(&app, 80, 24).contains("help"));
+    }
+
+    #[test]
+    fn confirm_mode_draws_the_prompt() {
+        let mut app = modified_app();
+        app.mode = Mode::Confirm(PendingAction::DiscardHunk);
+        assert!(buffer_text(&app, 80, 24).contains("Discard this hunk?"));
+    }
+
+    #[test]
+    fn confirm_mode_with_no_file_uses_a_default_status() {
+        let mut app = App::new(vec![]);
+        app.mode = Mode::Confirm(PendingAction::QuitWithPending(2));
+        assert!(buffer_text(&app, 80, 24).contains("undecided"));
+    }
+
+    #[test]
+    fn status_labels_cover_every_variant() {
+        assert_eq!(status_label(FileStatus::Modified), "modified");
+        assert_eq!(status_label(FileStatus::Untracked), "untracked");
+        assert_eq!(status_label(FileStatus::Deleted), "deleted");
+    }
+}

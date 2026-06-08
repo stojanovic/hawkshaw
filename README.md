@@ -1,0 +1,79 @@
+# hawkshaw
+
+A focused, fullscreen, **side-by-side** git review tool. `hawkshaw` walks you
+through the *unstaged* changes in a working tree — one file at a time — and lets
+you render a verdict on each **hunk** before committing. When it exits, the
+index is staged exactly as you decided and you run `git commit` yourself.
+
+It is deliberately narrow: no branch management, no log browsing, no sidebar.
+Just reading the change and deciding on it, with vim/`bat` muscle memory.
+
+## Why
+
+AI-assisted coding produces large diffs that a human must review. The usual
+terminal tools sit at two unhelpful extremes — full git TUIs (lazygit, gitui)
+are busy general-purpose clients, while `git diff` / `git add -p` have no real
+scrolling or fullscreen reading mode. `hawkshaw` is built for exactly one job:
+reviewing a big diff, hunk by hunk, fast.
+
+## Install
+
+```sh
+cargo install --path .
+```
+
+## Usage
+
+Run inside a git repository:
+
+```sh
+hawkshaw
+```
+
+It snapshots the working tree at launch (modified, untracked, and deleted
+files; already-staged files are out of scope), presents the first file
+fullscreen, and applies your verdicts to the index as you make them. A wide
+terminal (**≥ 120 columns**) is recommended for the side-by-side view.
+
+```sh
+hawkshaw --help      # keymap and options
+hawkshaw --version
+```
+
+## Keys
+
+| Keys | Action |
+|------|--------|
+| `j` / `k`, `↓` / `↑` | scroll a line |
+| `Ctrl-d` / `Ctrl-u`, `Space` / `b` | half page down / up |
+| `g` / `G`, `Home` / `End` | top / bottom |
+| `J` / `K` | next / previous hunk |
+| `h` / `l`, `←` / `→` | previous / next file |
+| `y` / `n` | stage / skip the current hunk |
+| `Y` / `N` | stage / skip every remaining hunk in the file |
+| `dd` | discard the current hunk (confirm) |
+| `DD` | discard the whole file → HEAD (confirm) |
+| `u` | undo the last verdict |
+| `r` | refresh (re-read git status) |
+| `?` | help overlay |
+| `q` | quit (warns if hunks are undecided) |
+
+Discards are destructive and always confirm first; for an untracked file,
+discard deletes the file.
+
+## Presentation
+
+- **Side-by-side** diff: old (−) left, new (+) right, with changed lines aligned.
+- **Intra-line** word-level highlighting of what actually changed.
+- **Syntax highlighting** (`syntect`) and dual old/new line-number gutters.
+- **Viewport virtualization** — only the visible window is ever rendered, so it
+  stays snappy on 10k+ line diffs.
+
+## How it's built
+
+Rust, synchronous (no async). `ratatui` + `crossterm` for the TUI, `git2`
+(libgit2) for reading status/diffs and applying verdicts, `syntect` for
+highlighting, and `similar` for line pairing and intra-line change detection.
+
+The crate is split into a thin binary and a fully testable library; CI enforces
+**100% line and function coverage**.

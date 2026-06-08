@@ -1,0 +1,93 @@
+//! Thin binary entry point.
+//!
+//! This is the one place that touches the real terminal and the real event
+//! stream, so it is intentionally kept to glue only and is **excluded from the
+//! coverage gate** (see `.github/workflows/ci.yml`). All testable logic lives in
+//! the `hawkshaw` library.
+
+use std::io;
+
+use crossterm::event::{self, Event};
+use crossterm::execute;
+use crossterm::terminal::{
+    disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen,
+};
+use ratatui::backend::CrosstermBackend;
+use ratatui::Terminal;
+
+use hawkshaw::app_loop::{run, summary_line, EventSource};
+use hawkshaw::git::Repo;
+use hawkshaw::model::App;
+use hawkshaw::terminal::{TerminalControl, TerminalGuard};
+
+/// Real raw-mode + alternate-screen control via crossterm.
+struct CrosstermControl;
+
+impl TerminalControl for CrosstermControl {
+    fn enter(&mut self) -> io::Result<()> {
+        enable_raw_mode()?;
+        execute!(io::stdout(), EnterAlternateScreen)
+    }
+
+    fn leave(&mut self) -> io::Result<()> {
+        execute!(io::stdout(), LeaveAlternateScreen)?;
+        disable_raw_mode()
+    }
+}
+
+/// Real blocking event source via crossterm.
+struct CrosstermEvents;
+
+impl EventSource for CrosstermEvents {
+    fn next_event(&mut self) -> io::Result<Event> {
+        event::read()
+    }
+}
+
+const USAGE: &str = "\
+hawkshaw — review unstaged git changes one hunk at a time
+
+USAGE:
+    hawkshaw            review the current repository's working tree
+    hawkshaw --help     show this help
+    hawkshaw --version  show the version
+
+KEYS (also available in-app via ?):
+    j/k scroll   J/K hunk   h/l file   g/G top/bottom   Ctrl-d/u half page
+    y/n stage·skip hunk     Y/N whole file     dd/DD discard (confirm)
+    u undo       r refresh  ? help      q quit
+
+A wide terminal (>=120 cols) is recommended for the side-by-side view.
+";
+
+fn main() -> anyhow::Result<()> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.iter().any(|a| a == "--version" || a == "-V") {
+        println!("hawkshaw {}", hawkshaw::version());
+        return Ok(());
+    }
+    if args.iter().any(|a| a == "--help" || a == "-h") {
+        print!("{USAGE}");
+        return Ok(());
+    }
+
+    let repo = Repo::open(".")?;
+    let files = repo.snapshot()?;
+    if files.is_empty() {
+        println!("nothing to review — working tree clean");
+        return Ok(());
+    }
+    let mut app = App::new(files);
+
+    let mut guard = TerminalGuard::enter(CrosstermControl)?;
+    let mut terminal = Terminal::new(CrosstermBackend::new(io::stdout()))?;
+    let mut events = CrosstermEvents;
+
+    let result = run(&mut terminal, &mut events, &mut app, &repo);
+
+    // Restore the terminal before reporting any error or the summary.
+    guard.leave()?;
+    result?;
+    println!("{}", summary_line(&app));
+    Ok(())
+}

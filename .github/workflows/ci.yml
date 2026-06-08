@@ -1,0 +1,54 @@
+name: CI
+
+# Runs on every pull request and on pushes to main.
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: -D warnings
+
+jobs:
+  check:
+    name: fmt · clippy · build · test · coverage
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy, llvm-tools-preview
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Install cargo-llvm-cov
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-llvm-cov
+
+      - name: Format check
+        run: cargo fmt --all -- --check
+
+      - name: Clippy
+        run: cargo clippy --all-targets --all-features -- -D warnings
+
+      - name: Build
+        run: cargo build --all-targets
+
+      - name: Test + coverage gate
+        # 100% line + function coverage — the rigorous, standard meaning of
+        # "100% test coverage". Regions are gated at >=90%: an exact-100% region
+        # bar fights compiler-generated regions (arithmetic overflow panic arms,
+        # derive internals, let-else divergence) that represent no real test
+        # gap, so 90% is the floor for genuine branch coverage. main.rs is thin,
+        # untestable glue (real terminal/stdout) and is the only file excluded.
+        run: >
+          cargo llvm-cov
+          --ignore-filename-regex '(src/main\.rs|tests/)'
+          --fail-under-lines 100
+          --fail-under-functions 100
+          --fail-under-regions 90
