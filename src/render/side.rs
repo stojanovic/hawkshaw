@@ -13,12 +13,19 @@ use super::highlight::Highlighter;
 use crate::model::{FlatRow, RowKind, Span as ChangeSpan};
 use crate::theme;
 
-/// Fixed horizontal overhead: cursor bar (1) + two 5-col gutters + " │ " (3).
-const OVERHEAD: usize = 1 + 5 + 3 + 5;
+/// The minimum line-number gutter width (in digits).
+pub const MIN_GUTTER: usize = 4;
 
-/// Width available to each text column for a given total terminal width.
-pub fn column_width(total_width: usize) -> usize {
-    (total_width.saturating_sub(OVERHEAD) / 2).max(1)
+/// Horizontal overhead for a given gutter width: cursor bar (1) + two
+/// `gutter_w`-digit gutters each with a trailing space + " │ " (3).
+fn overhead(gutter_w: usize) -> usize {
+    1 + (gutter_w + 1) + 3 + (gutter_w + 1)
+}
+
+/// Width available to each text column, given the total width and the gutter
+/// width the file needs.
+pub fn column_width(total_width: usize, gutter_w: usize) -> usize {
+    (total_width.saturating_sub(overhead(gutter_w)) / 2).max(1)
 }
 
 /// Render one diff row as side-by-side visual lines.
@@ -28,6 +35,7 @@ pub fn row_lines(
     on_cursor_hunk: bool,
     highlighter: &Highlighter,
     ext: &str,
+    gutter_w: usize,
 ) -> Vec<Line<'static>> {
     let row = fr.row;
     // Old/new change tint, or `None` to use syntax colours (context rows).
@@ -49,8 +57,16 @@ pub fn row_lines(
     for i in 0..line_count {
         let first = i == 0;
         let cursor = if on_cursor_hunk && first { "▌" } else { " " };
-        let old_gutter = if first { gutter(row.old_lineno) } else { blank_gutter() };
-        let new_gutter = if first { gutter(row.new_lineno) } else { blank_gutter() };
+        let old_gutter = if first {
+            gutter(row.old_lineno, gutter_w)
+        } else {
+            blank_gutter(gutter_w)
+        };
+        let new_gutter = if first {
+            gutter(row.new_lineno, gutter_w)
+        } else {
+            blank_gutter(gutter_w)
+        };
 
         let mut spans = vec![
             Span::styled(cursor.to_string(), Style::default().fg(theme::CURSOR)),
@@ -149,16 +165,17 @@ fn gutter_style() -> Style {
     Style::default().fg(theme::GUTTER)
 }
 
-/// A 5-char line-number gutter ("NNNN "), or blank when the side is absent.
-fn gutter(lineno: Option<u32>) -> String {
+/// A line-number gutter ("…NNNN "), or blank when the side is absent. Width is
+/// `gutter_w` digits plus a trailing space, sized to the file's largest number.
+fn gutter(lineno: Option<u32>, gutter_w: usize) -> String {
     match lineno {
-        Some(n) => format!("{n:>4} "),
-        None => blank_gutter(),
+        Some(n) => format!("{n:>gutter_w$} "),
+        None => blank_gutter(gutter_w),
     }
 }
 
-fn blank_gutter() -> String {
-    "     ".to_string()
+fn blank_gutter(gutter_w: usize) -> String {
+    " ".repeat(gutter_w + 1)
 }
 
 #[cfg(test)]
@@ -167,12 +184,16 @@ mod tests {
     use crate::model::{DiffRow, Hunk, Span as ModelSpan};
 
     fn render(row: DiffRow, width: usize, cursor: bool) -> Vec<Line<'static>> {
+        render_gw(row, width, cursor, MIN_GUTTER)
+    }
+
+    fn render_gw(row: DiffRow, width: usize, cursor: bool, gw: usize) -> Vec<Line<'static>> {
         let hunk = Hunk::new(1, 1, vec![row], "p");
         let fr = FlatRow {
             hunk_idx: 0,
             row: &hunk.rows[0],
         };
-        row_lines(&fr, width, cursor, &Highlighter::new(), "rs")
+        row_lines(&fr, width, cursor, &Highlighter::new(), "rs", gw)
     }
 
     fn text(line: &Line) -> String {
@@ -181,8 +202,18 @@ mod tests {
 
     #[test]
     fn column_width_splits_after_overhead_and_floors_at_one() {
-        assert_eq!(column_width(120), (120 - OVERHEAD) / 2);
-        assert_eq!(column_width(0), 1);
+        assert_eq!(column_width(120, MIN_GUTTER), (120 - overhead(MIN_GUTTER)) / 2);
+        assert_eq!(column_width(0, MIN_GUTTER), 1);
+        // A wider gutter (5-digit line numbers) eats into the text columns.
+        assert!(column_width(120, 6) < column_width(120, MIN_GUTTER));
+    }
+
+    #[test]
+    fn gutter_widens_for_large_line_numbers_keeping_alignment() {
+        // With a 6-wide gutter, line 12345 fits in its column ("12345 " = 6+1).
+        let lines = render_gw(DiffRow::context(12345, 12345, "x"), 40, false, 6);
+        let t = text(&lines[0]);
+        assert!(t.contains(" 12345 "));
     }
 
     #[test]
@@ -263,13 +294,13 @@ mod tests {
             hunk_idx: 0,
             row: &hunk.rows[0],
         };
-        let lines = row_lines(&fr, 40, false, &Highlighter::new(), "");
+        let lines = row_lines(&fr, 40, false, &Highlighter::new(), "", MIN_GUTTER);
         assert!(text(&lines[0]).contains("plain text"));
     }
 
     #[test]
     fn gutter_blanks_when_absent() {
-        assert_eq!(gutter(Some(42)), "  42 ");
-        assert_eq!(gutter(None), "     ");
+        assert_eq!(gutter(Some(42), MIN_GUTTER), "  42 ");
+        assert_eq!(gutter(None, MIN_GUTTER), "     ");
     }
 }

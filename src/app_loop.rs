@@ -1,13 +1,10 @@
 //! The render → read-event → dispatch loop.
 //!
-//! `run` is generic over a ratatui [`Backend`] and an [`EventSource`], so the
-//! whole loop is driven in tests by a `TestBackend` plus a scripted event
-//! queue — no real terminal involved. The real crossterm event source lives in
-//! the coverage-excluded binary.
-//!
-//! Step 3 wires only quit; full key dispatch and the real diff rendering are
-//! layered in by later steps, which replace [`handle_key`] and
-//! [`draw_placeholder`] respectively.
+//! `run` is generic over a ratatui [`Backend`] and an [`EventSource`] and takes
+//! the verdict sink as `&dyn VerdictApply`, so the whole loop is driven in tests
+//! by a `TestBackend` plus a scripted event queue and a fake sink — no real
+//! terminal or repository involved. The real crossterm event source and git
+//! repository live in the coverage-excluded binary.
 
 use std::io;
 

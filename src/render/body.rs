@@ -11,8 +11,8 @@ use ratatui::widgets::Paragraph;
 use ratatui::Frame;
 
 use super::highlight::Highlighter;
-use super::side::{column_width, row_lines};
-use crate::model::App;
+use super::side::{column_width, row_lines, MIN_GUTTER};
+use crate::model::{App, FileEntry, FlatRow};
 
 /// Draw the body region: the visible window of the current file's rows, laid
 /// out side by side with syntax highlighting.
@@ -27,35 +27,65 @@ pub fn draw_body(frame: &mut Frame, area: Rect, app: &App, highlighter: &Highlig
 }
 
 /// Build styled side-by-side lines for just enough rows to fill a `height`-row
-/// viewport, starting at the clamped scroll position.
+/// viewport, starting at the clamped scroll position. Rows are walked lazily
+/// hunk by hunk — no full per-file row list is materialized, so cost is
+/// O(viewport + hunks skipped), not O(file rows).
 fn visible_lines(app: &App, width: usize, height: usize, highlighter: &Highlighter) -> Vec<Line<'static>> {
     let Some(file) = app.current_file() else {
         return Vec::new();
     };
-    let rows = file.flattened_rows();
-    if height == 0 || rows.is_empty() {
+    let total = file.total_rows();
+    if height == 0 || total == 0 {
         return Vec::new();
     }
+    // Syntax token: the extension, or the bare file name for extension-less
+    // files (syntect matches e.g. "Makefile" by name).
     let ext = file
         .path
         .extension()
         .and_then(|e| e.to_str())
+        .or_else(|| file.path.file_name().and_then(|n| n.to_str()))
         .unwrap_or("");
-    let max_scroll = rows.len().saturating_sub(height);
+    let gutter_w = gutter_width(file);
+    let col_width = column_width(width, gutter_w);
+    let max_scroll = total.saturating_sub(height);
     let scroll = app.scroll.min(max_scroll);
-    let col_width = column_width(width);
 
     let mut lines = Vec::new();
-    for fr in &rows[scroll..] {
-        if lines.len() >= height {
-            break;
+    let mut row_index = 0;
+    'outer: for (hunk_idx, hunk) in file.hunks.iter().enumerate() {
+        // Skip whole hunks that lie entirely above the window.
+        if row_index + hunk.rows.len() <= scroll {
+            row_index += hunk.rows.len();
+            continue;
         }
-        let on_cursor = fr.hunk_idx == app.cur_hunk;
-        lines.extend(row_lines(fr, col_width, on_cursor, highlighter, ext));
+        let on_cursor = hunk_idx == app.cur_hunk;
+        for row in &hunk.rows {
+            if row_index >= scroll {
+                if lines.len() >= height {
+                    break 'outer;
+                }
+                let fr = FlatRow { hunk_idx, row };
+                lines.extend(row_lines(&fr, col_width, on_cursor, highlighter, ext, gutter_w));
+            }
+            row_index += 1;
+        }
     }
     // A row near the bottom may have wrapped past the edge; clip to the window.
     lines.truncate(height);
     lines
+}
+
+/// Digits needed for the file's largest line number (min [`MIN_GUTTER`]), so
+/// the gutter never overflows for files with >=10000 lines.
+fn gutter_width(file: &FileEntry) -> usize {
+    let max_lineno = file
+        .hunks
+        .iter()
+        .map(|h| h.old_start.max(h.new_start) + h.rows.len() as u32)
+        .max()
+        .unwrap_or(1);
+    max_lineno.to_string().len().max(MIN_GUTTER)
 }
 
 #[cfg(test)]
@@ -109,6 +139,35 @@ mod tests {
     }
 
     #[test]
+    fn skips_whole_hunks_above_the_scroll_window() {
+        let h0 = Hunk::new(
+            1,
+            1,
+            (0..30)
+                .map(|i| DiffRow::context(i + 1, i + 1, format!("a{i}")))
+                .collect(),
+            "p0",
+        );
+        let h1 = Hunk::new(
+            40,
+            40,
+            (0..10)
+                .map(|i| DiffRow::context(40 + i, 40 + i, format!("b{i}")))
+                .collect(),
+            "p1",
+        );
+        let mut app = App::new(vec![FileEntry::new(
+            "f.rs",
+            FileStatus::Modified,
+            vec![h0, h1],
+        )]);
+        app.scroll = 35; // row 35 = hunk 1's row 5; hunk 0 is skipped whole
+        let out = lines(&app, 120, 3);
+        assert_eq!(out.len(), 3);
+        assert!(line_text(&out[0]).contains("b5"));
+    }
+
+    #[test]
     fn scroll_moves_and_clamps_the_window() {
         let rows: Vec<DiffRow> = (0..100)
             .map(|i| DiffRow::context(i + 1, i + 1, format!("L{i}")))
@@ -123,6 +182,20 @@ mod tests {
         let bottom = lines(&app, 120, 10);
         assert_eq!(bottom.len(), 10);
         assert!(line_text(&bottom[0]).contains("L90"));
+    }
+
+    #[test]
+    fn extension_less_files_fall_back_to_the_file_name() {
+        // "Makefile" has no extension; the name is used as the syntax token and
+        // still renders (syntect resolves Makefile by name).
+        let hunk = Hunk::new(1, 1, vec![DiffRow::context(1, 1, "all: build")], "p");
+        let app = App::new(vec![FileEntry::new(
+            "Makefile",
+            FileStatus::Modified,
+            vec![hunk],
+        )]);
+        let out = lines(&app, 80, 4);
+        assert!(line_text(&out[0]).contains("all: build"));
     }
 
     #[test]
