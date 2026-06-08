@@ -64,9 +64,9 @@ pub fn row_lines(
     let new_blank = cell::blank_cell(col_width, new_tint.bg);
     // The focused hunk is marked by a cursor-coloured left bar across the whole
     // hunk; the red/green accent rides on the line-number gutters (and, inline,
-    // the sign) instead of the bar. The bar's background tracks the old column so
-    // it sits flush with the (banded) old gutter.
-    let border_bg = old_tint.bg;
+    // the sign), not the bar. The bar's background tracks the old column so it
+    // sits flush with the (banded) old line.
+    let bar_bg = old_tint.bg;
     let old_gutter_style = cell::gutter_band_style(old_tint.gutter_bg, old_tint.gutter_fg);
     let new_gutter_style = cell::gutter_band_style(new_tint.gutter_bg, new_tint.gutter_fg);
     let mut lines = Vec::with_capacity(line_count);
@@ -84,7 +84,7 @@ pub fn row_lines(
             cell::blank_gutter(gutter_w)
         };
         let mut bar_style = Style::default().fg(theme::CURSOR);
-        if let Some(bg) = border_bg {
+        if let Some(bg) = bar_bg {
             bar_style = bar_style.bg(bg);
         }
 
