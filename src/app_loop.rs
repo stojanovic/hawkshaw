@@ -46,8 +46,9 @@ pub fn run<B: Backend, E: EventSource>(
             _ => false,
         };
         // A `c` press leaves the payload here for the terminal's clipboard.
-        if let Some(text) = app.pending_copy.take() {
-            clipboard.copy(&text)?;
+        if let Some(text) = app.pending_copy.as_deref() {
+            clipboard.copy(text)?;
+            app.pending_copy = None;
         }
         if quit {
             break;
