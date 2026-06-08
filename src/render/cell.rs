@@ -21,39 +21,46 @@ pub const MIN_GUTTER: usize = 4;
 /// (context rows). `bg = Some` fills the whole column — text *and* trailing
 /// padding — which is how the current hunk's changed lines become a band rather
 /// than just coloured text. `border = Some` is the left-margin accent that, on
-/// the focused hunk, marks the row in the gutter bar.
+/// the focused hunk, marks the row in the gutter bar. `emphasis = Some` recolours
+/// the intra-line changed characters — "the actual change" — so they read
+/// distinctly from the rest of the line.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CellTint {
     pub fg: Option<Color>,
     pub bg: Option<Color>,
     pub border: Option<Color>,
+    pub emphasis: Option<Color>,
 }
 
 impl CellTint {
-    /// Context text: syntax-coloured, no band, no border.
+    /// Context text: syntax-coloured, no band, no border, nothing to emphasise.
     pub fn plain() -> CellTint {
         CellTint {
             fg: None,
             bg: None,
             border: None,
+            emphasis: None,
         }
     }
 
     /// An added cell. In the focused hunk it is a green band with neutral text
     /// and a darker green left border; elsewhere it keeps the plain
-    /// green-on-default text of the wider diff.
+    /// green-on-default text of the wider diff. Either way its changed
+    /// characters take the added emphasis colour.
     pub fn added(on_cursor: bool) -> CellTint {
         if on_cursor {
             CellTint {
                 fg: Some(theme::HIGHLIGHT_FG),
                 bg: Some(theme::ADDED_BG),
                 border: Some(theme::ADDED_BORDER),
+                emphasis: Some(theme::ADDED_EMPHASIS),
             }
         } else {
             CellTint {
                 fg: Some(theme::ADDED),
                 bg: None,
                 border: None,
+                emphasis: Some(theme::ADDED_EMPHASIS),
             }
         }
     }
@@ -65,12 +72,14 @@ impl CellTint {
                 fg: Some(theme::HIGHLIGHT_FG),
                 bg: Some(theme::REMOVED_BG),
                 border: Some(theme::REMOVED_BORDER),
+                emphasis: Some(theme::REMOVED_EMPHASIS),
             }
         } else {
             CellTint {
                 fg: Some(theme::REMOVED),
                 bg: None,
                 border: None,
+                emphasis: Some(theme::REMOVED_EMPHASIS),
             }
         }
     }
@@ -160,15 +169,21 @@ fn char_style(
     colors: &[Option<Color>],
     emphasis: &[ChangeSpan],
 ) -> Style {
-    let color = match tint.fg {
-        Some(c) => c,
-        None => colors.get(i).copied().flatten().unwrap_or(theme::CONTEXT),
+    let emphasised = in_span(i, emphasis);
+    // The changed characters take the column's emphasis colour when it has one;
+    // the rest of the line falls back to its tint (or syntax) colour.
+    let color = match (emphasised, tint.emphasis) {
+        (true, Some(e)) => e,
+        _ => match tint.fg {
+            Some(c) => c,
+            None => colors.get(i).copied().flatten().unwrap_or(theme::CONTEXT),
+        },
     };
     let mut style = Style::default().fg(color);
     if let Some(bg) = tint.bg {
         style = style.bg(bg);
     }
-    if in_span(i, emphasis) {
+    if emphasised {
         style = style.add_modifier(Modifier::BOLD | Modifier::UNDERLINED);
     }
     style
@@ -304,6 +319,61 @@ mod tests {
     }
 
     #[test]
+    fn emphasis_recolours_the_changed_characters() {
+        let hl = Highlighter::new();
+        // The "b" is the changed character: on an off-cursor added line it leaves
+        // the line's added colour and takes the added-emphasis colour instead.
+        let added = cell_lines(
+            "abc",
+            CellTint::added(false),
+            &[ModelSpan::new(1, 2)],
+            &hl,
+            "rs",
+            8,
+        );
+        let b = added[0]
+            .iter()
+            .find(|s| s.content.as_ref() == "b")
+            .expect("changed char sits in its own span");
+        assert_eq!(b.style.fg, Some(theme::ADDED_EMPHASIS));
+        // Surrounding (unchanged) characters keep the plain added text colour.
+        let a = added[0].iter().find(|s| s.content.as_ref() == "a").unwrap();
+        assert_eq!(a.style.fg, Some(theme::ADDED));
+
+        // Removed side takes the removed-emphasis colour.
+        let removed = cell_lines(
+            "abc",
+            CellTint::removed(false),
+            &[ModelSpan::new(1, 2)],
+            &hl,
+            "rs",
+            8,
+        );
+        let b = removed[0]
+            .iter()
+            .find(|s| s.content.as_ref() == "b")
+            .unwrap();
+        assert_eq!(b.style.fg, Some(theme::REMOVED_EMPHASIS));
+
+        // In the focused band the emphasis colour overrides the neutral band
+        // foreground, sitting on the band background.
+        let banded = cell_lines(
+            "abc",
+            CellTint::added(true),
+            &[ModelSpan::new(1, 2)],
+            &hl,
+            "rs",
+            8,
+        );
+        let b = banded[0]
+            .iter()
+            .find(|s| s.content.as_ref() == "b")
+            .unwrap();
+        assert_eq!(b.style.fg, Some(theme::ADDED_EMPHASIS));
+        assert_eq!(b.style.bg, Some(theme::ADDED_BG));
+    }
+
+    #[test]
     fn long_text_wraps_into_multiple_padded_lines() {
         let hl = Highlighter::new();
         let lines = cell_lines("abcdefghij", CellTint::plain(), &[], &hl, "rs", 4);
@@ -345,6 +415,19 @@ mod tests {
         assert_eq!(CellTint::added(false).border, None);
         assert_eq!(CellTint::removed(false).border, None);
         assert_eq!(CellTint::plain().border, None);
+        // The emphasis colour rides along on changed cells regardless of focus;
+        // context cells have nothing to emphasise.
+        assert_eq!(CellTint::added(true).emphasis, Some(theme::ADDED_EMPHASIS));
+        assert_eq!(CellTint::added(false).emphasis, Some(theme::ADDED_EMPHASIS));
+        assert_eq!(
+            CellTint::removed(true).emphasis,
+            Some(theme::REMOVED_EMPHASIS)
+        );
+        assert_eq!(
+            CellTint::removed(false).emphasis,
+            Some(theme::REMOVED_EMPHASIS)
+        );
+        assert_eq!(CellTint::plain().emphasis, None);
     }
 
     #[test]
