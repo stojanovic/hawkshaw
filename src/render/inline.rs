@@ -113,8 +113,10 @@ pub fn row_lines(
 }
 
 /// The visible slice of a grouped run: `skip` leading grouped sub-lines are
-/// dropped (the portion scrolled above the viewport) and at most `budget` visual
-/// lines are produced before rendering stops.
+/// dropped (the portion scrolled above the viewport) and rendering stops once
+/// `budget` visual lines have been produced. `budget` is a soft cap that bounds
+/// the work — a final soft-wrapped sub-line may carry a few lines past it, and
+/// the body then clips to the exact viewport height.
 pub struct RunWindow {
     pub skip: usize,
     pub budget: usize,
@@ -132,7 +134,7 @@ pub fn run_lines(
     gutter_w: usize,
     window: RunWindow,
 ) -> Vec<Line<'static>> {
-    let mut grouped: Vec<Sub> = Vec::new();
+    let mut grouped: Vec<Sub<'_>> = Vec::new();
     for row in run {
         if matches!(row.kind, RowKind::Removed | RowKind::Modified) {
             grouped.push(removed_sub(row, on_cursor_hunk));
@@ -164,7 +166,7 @@ pub fn run_lines(
 /// cursor bar marks the sub-line's first visual row with its left-border accent,
 /// and the line-number gutters and sign column pick up the band.
 fn sub_lines(
-    sub: &Sub,
+    sub: &Sub<'_>,
     text_w: usize,
     on_cursor_hunk: bool,
     highlighter: &Highlighter,
