@@ -199,6 +199,44 @@ fn gitignored_unstaged_files_are_excluded() {
 }
 
 #[test]
+fn global_excludesfile_files_are_excluded() {
+    let s = Scratch::new();
+    s.write("seed.txt", "seed\n");
+    s.commit_all("init");
+
+    // A global ignore file kept outside the work tree, wired via
+    // `core.excludesfile` (absolute path) the way a user's `~/.gitconfig` would.
+    let home = tempfile::tempdir().unwrap();
+    let global = home.path().join("gitignore_global");
+    std::fs::write(&global, "*.log\ncache/\n").unwrap();
+    s.repo
+        .config()
+        .unwrap()
+        .set_str("core.excludesfile", global.to_str().unwrap())
+        .unwrap();
+
+    s.write("debug.log", "noisy\n");
+    s.write("cache/blob", "junk\n");
+    s.write("review_me.txt", "real change\n");
+
+    let repo = Repo::open(s.path()).unwrap();
+    let paths = paths_of(&repo.snapshot().unwrap());
+
+    assert!(
+        !paths.iter().any(|p| p.contains("debug.log")),
+        "globally-ignored files must be excluded, got {paths:?}"
+    );
+    assert!(
+        !paths.iter().any(|p| p.contains("cache/")),
+        "files under a globally-ignored directory must be excluded, got {paths:?}"
+    );
+    assert!(
+        paths.iter().any(|p| p == "review_me.txt"),
+        "non-ignored files must still appear, got {paths:?}"
+    );
+}
+
+#[test]
 fn open_rejects_a_non_repo_directory() {
     let dir = tempfile::tempdir().unwrap();
     assert!(Repo::open(dir.path()).is_err());

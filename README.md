@@ -35,6 +35,15 @@ files; already-staged files are out of scope), presents the first file
 fullscreen, and applies your verdicts to the index as you make them. A wide
 terminal (**≥ 120 columns**) is recommended for the side-by-side view.
 
+Ignored files are skipped exactly as `git status` would skip them — honoring
+not just in-repo `.gitignore` and `.git/info/exclude` but your **global**
+ignore configuration too (`core.excludesfile`, including a `~`-relative path,
+and the conventional `~/.config/git/ignore`, `~/.gitignore_global`, and
+`~/.gitignore`).
+
+Once you've rendered a verdict on every hunk, hawkshaw prints a short success
+summary and exits — no need to press `q`.
+
 ```sh
 hawkshaw --help      # keymap and options
 hawkshaw --version

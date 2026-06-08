@@ -6,6 +6,7 @@
 //! entirely.
 
 mod apply;
+mod excludes;
 mod snapshot;
 
 use std::path::Path;
@@ -24,6 +25,9 @@ impl Repo {
     /// Open the repository at (or above) `path`.
     pub fn open<P: AsRef<Path>>(path: P) -> Result<Repo> {
         let inner = Repository::open(path)?;
+        // Load the user's global ignore rules once, up front, so every snapshot
+        // (initial and refresh) excludes the same files git would.
+        excludes::load_global(&inner)?;
         Ok(Repo { inner })
     }
 

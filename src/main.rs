@@ -15,7 +15,7 @@ use crossterm::terminal::{
 use ratatui::backend::CrosstermBackend;
 use ratatui::Terminal;
 
-use hawkshaw::app_loop::{run, summary_line, EventSource};
+use hawkshaw::app_loop::{completion_message, run, summary_line, EventSource};
 use hawkshaw::git::Repo;
 use hawkshaw::model::App;
 use hawkshaw::terminal::{TerminalControl, TerminalGuard};
@@ -105,6 +105,11 @@ fn main() -> anyhow::Result<()> {
     // Restore the terminal before reporting any error or the summary.
     guard.leave()?;
     result?;
-    println!("{}", summary_line(&app));
+    // On a full review the loop auto-finishes; celebrate it. Otherwise fall
+    // back to the plain verdict tally.
+    println!(
+        "{}",
+        completion_message(&app).unwrap_or_else(|| summary_line(&app))
+    );
     Ok(())
 }

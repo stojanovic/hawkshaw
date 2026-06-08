@@ -66,6 +66,23 @@ pub fn summary_line(app: &App) -> String {
     )
 }
 
+/// A celebratory one-line message for when the user reviewed *every* hunk, or
+/// `None` if the session ended with work still pending (the caller then falls
+/// back to [`summary_line`]). The review loop auto-finishes the moment this
+/// becomes true, so the binary prints it on the restored screen.
+pub fn completion_message(app: &App) -> Option<String> {
+    if !app.all_reviewed() {
+        return None;
+    }
+    let counts = app.verdict_counts();
+    let total = counts.staged + counts.skipped + counts.discarded;
+    let noun = if total == 1 { "hunk" } else { "hunks" };
+    Some(format!(
+        "✓ All {total} {noun} reviewed — {} staged · {} skipped · {} discarded",
+        counts.staged, counts.skipped, counts.discarded
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -150,6 +167,43 @@ mod tests {
         NoopApply.discard_file(&f).unwrap();
         NoopApply.unstage_hunk(&f, &h).unwrap();
         assert!(NoopApply.resnapshot().unwrap().is_empty());
+    }
+
+    #[test]
+    fn completion_message_celebrates_a_full_review() {
+        // Plural: a couple of decided hunks, nothing pending.
+        let mut hunks = vec![Hunk::new(1, 1, vec![], "a"), Hunk::new(2, 2, vec![], "b")];
+        hunks[0].verdict = Verdict::Staged;
+        hunks[1].verdict = Verdict::Discarded;
+        let app = App::new(vec![FileEntry::new("f.txt", FileStatus::Modified, hunks)]);
+        let msg = completion_message(&app).expect("all reviewed → message");
+        assert!(msg.contains("All 2 hunks reviewed"), "{msg}");
+        assert!(
+            msg.contains("1 staged") && msg.contains("1 discarded"),
+            "{msg}"
+        );
+
+        // Singular noun for a single decided hunk.
+        let mut one = vec![Hunk::new(1, 1, vec![], "a")];
+        one[0].verdict = Verdict::Skipped;
+        let app1 = App::new(vec![FileEntry::new("f.txt", FileStatus::Modified, one)]);
+        assert_eq!(
+            completion_message(&app1).as_deref(),
+            Some("✓ All 1 hunk reviewed — 0 staged · 1 skipped · 0 discarded")
+        );
+    }
+
+    #[test]
+    fn completion_message_is_absent_while_work_remains() {
+        // A pending hunk: not a finished review, so no celebration.
+        let app = App::new(vec![FileEntry::new(
+            "f.txt",
+            FileStatus::Modified,
+            vec![Hunk::new(1, 1, vec![], "a")],
+        )]);
+        assert!(completion_message(&app).is_none());
+        // Likewise for an empty tree.
+        assert!(completion_message(&App::new(vec![])).is_none());
     }
 
     #[test]
