@@ -589,3 +589,26 @@ index in the decided state and exits cleanly; `README.md` keymap matches
 - `Y`/`N` bulk verdicts are not undo-recorded; discards are not undo-recorded.
 
 ### Implementation complete — ready for review.
+
+---
+**Code-review fixes** (2026-06-08)
+
+Applied after `/code-review`. All keep the gate green (129 tests; lines/functions 100%, regions ≈98.9%).
+
+✅ Fixed
+- **`r` refresh implemented** — added `resnapshot` to the repo trait; `r` rebuilds the app from a fresh working-tree read and clears the now-invalid undo stack/indices.
+- **`Y`/`N` are undoable** — bulk verdicts now record a per-hunk undo entry.
+- **Discard no longer corrupts undo** — `DD` prunes the file's stale undo entries (`checkout_head` already reset the index, so a later unstage would error).
+- **Verdicts act only on *pending* hunks** — no re-staging a decided/discarded hunk (which would error in git or re-stage reverted content).
+- **`DD` works on zero-hunk files** (binary).
+- **Gutter width adapts** to the largest line number — fixes side-by-side misalignment on ≥10000-line files.
+- **Body window is lazy** — walks hunks, skipping whole hunks above the scroll offset; no per-frame O(file-rows) allocation (real virtualization, matching the doc comment).
+- **Syntax fallback** to the file name for extension-less files (Makefile etc.).
+- **Architecture:** verdict sink is now `&dyn VerdictApply` (one instantiation), which also eliminated the per-monomorphization coverage-gap class.
+
+⏸️ Deferred (documented, lower value / higher risk)
+- `reverse_patch` with **asymmetric "\ No newline at end of file"** markers can still produce a patch git rejects on discard — surfaced as a failed discard, not data loss. Fix is subtle; left as a known edge.
+- **Sequential `dd` on two hunks of the same file** uses launch-time patch offsets; the second can fail because the first shifted the working tree. Mitigated by `r` (refresh between discards); a full fix would auto-resnapshot after each discard (loses undo/position) — deferred.
+- Wrapped-file scroll bottom / half-page overshoot under soft-wrap: minor UX, the scroll basis is unwrapped row count.
+- Cosmetic: `build_untracked` `old_start=0` / `lines()` trailing-newline (unused in apply).
+- Cleanup (test-double dedup, `forward`/`reverse_patch` header helper, `armed`-as-Mode): non-functional; left for a focused cleanup pass.
