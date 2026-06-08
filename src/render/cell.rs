@@ -7,7 +7,7 @@
 //! distinguishes the *current* hunk — rendered as a red/green colour band — from
 //! the rest of the diff, which keeps plain coloured text.
 
-use ratatui::style::{Color, Modifier, Style};
+use ratatui::style::{Color, Style};
 use ratatui::text::Span;
 
 use super::highlight::Highlighter;
@@ -20,10 +20,10 @@ pub const MIN_GUTTER: usize = 4;
 /// How one text column is coloured. `fg = None` means "use syntax colours"
 /// (context rows). `bg = Some` fills the whole column — text *and* trailing
 /// padding — which is how the current hunk's changed lines become a band rather
-/// than just coloured text. `border = Some` is the left-margin accent that, on
-/// the focused hunk, marks the row in the gutter bar. `emphasis = Some` recolours
-/// the intra-line changed characters — "the actual change" — so they read
-/// distinctly from the rest of the line.
+/// than just coloured text. `border = Some` is the accent the focused hunk paints
+/// onto its line-number gutter (and, inline, its `-`/`+` sign). `emphasis = Some`
+/// is the background patch that marks the intra-line changed characters — "the
+/// actual change" — under neutral text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CellTint {
     pub fg: Option<Color>,
@@ -44,9 +44,9 @@ impl CellTint {
     }
 
     /// An added cell. In the focused hunk it is a green band with neutral text
-    /// and a darker green left border; elsewhere it keeps the plain
+    /// and a darker green gutter/sign accent; elsewhere it keeps the plain
     /// green-on-default text of the wider diff. Either way its changed
-    /// characters take the added emphasis colour.
+    /// characters take the added emphasis patch.
     pub fn added(on_cursor: bool) -> CellTint {
         if on_cursor {
             CellTint {
@@ -169,22 +169,20 @@ fn char_style(
     colors: &[Option<Color>],
     emphasis: &[ChangeSpan],
 ) -> Style {
-    let emphasised = in_span(i, emphasis);
-    // The changed characters take the column's emphasis colour when it has one;
-    // the rest of the line falls back to its tint (or syntax) colour.
-    let color = match (emphasised, tint.emphasis) {
-        (true, Some(e)) => e,
-        _ => match tint.fg {
-            Some(c) => c,
-            None => colors.get(i).copied().flatten().unwrap_or(theme::CONTEXT),
-        },
+    // The intra-line change is marked by a darker background patch (the column's
+    // emphasis colour) under neutral text — not a foreground colour or underline.
+    if in_span(i, emphasis) {
+        if let Some(patch) = tint.emphasis {
+            return Style::default().fg(theme::HIGHLIGHT_FG).bg(patch);
+        }
+    }
+    let color = match tint.fg {
+        Some(c) => c,
+        None => colors.get(i).copied().flatten().unwrap_or(theme::CONTEXT),
     };
     let mut style = Style::default().fg(color);
     if let Some(bg) = tint.bg {
         style = style.bg(bg);
-    }
-    if emphasised {
-        style = style.add_modifier(Modifier::BOLD | Modifier::UNDERLINED);
     }
     style
 }
@@ -212,12 +210,15 @@ pub fn gutter_style() -> Style {
     Style::default().fg(theme::GUTTER)
 }
 
-/// Style for a line-number gutter. On the focused hunk's changed sides it picks
-/// up the band background (with a light, readable foreground) so the highlight
-/// runs across the gutter too; elsewhere it is the neutral gutter colour.
-pub fn gutter_band_style(bg: Option<Color>) -> Style {
+/// Style for a line-number gutter. On the focused hunk's changed sides it bands
+/// the gutter and writes the line number in that side's `accent` colour, so the
+/// highlight and its accent run across the gutter; elsewhere it is neutral. A
+/// band with no accent falls back to a light, readable foreground.
+pub fn gutter_band_style(bg: Option<Color>, accent: Option<Color>) -> Style {
     match bg {
-        Some(b) => Style::default().fg(theme::HIGHLIGHT_FG).bg(b),
+        Some(b) => Style::default()
+            .fg(accent.unwrap_or(theme::HIGHLIGHT_FG))
+            .bg(b),
         None => gutter_style(),
     }
 }
@@ -240,6 +241,7 @@ pub fn blank_gutter(gutter_w: usize) -> String {
 mod tests {
     use super::*;
     use crate::model::Span as ModelSpan;
+    use ratatui::style::Modifier;
 
     fn text(spans: &[Span]) -> String {
         spans.iter().map(|s| s.content.as_ref()).collect()
@@ -302,27 +304,10 @@ mod tests {
     }
 
     #[test]
-    fn emphasis_spans_are_bold_and_underlined() {
+    fn emphasis_marks_the_change_with_a_background_patch() {
         let hl = Highlighter::new();
-        let lines = cell_lines(
-            "abc",
-            CellTint::added(false),
-            &[ModelSpan::new(1, 2)],
-            &hl,
-            "rs",
-            8,
-        );
-        assert!(lines[0]
-            .iter()
-            .any(|s| s.style.add_modifier.contains(Modifier::BOLD)
-                && s.style.add_modifier.contains(Modifier::UNDERLINED)));
-    }
-
-    #[test]
-    fn emphasis_recolours_the_changed_characters() {
-        let hl = Highlighter::new();
-        // The "b" is the changed character: on an off-cursor added line it leaves
-        // the line's added colour and takes the added-emphasis colour instead.
+        // The "b" is the changed character: it gets a darker background patch in
+        // the added-emphasis colour, neutral text, and no bold/underline.
         let added = cell_lines(
             "abc",
             CellTint::added(false),
@@ -335,12 +320,21 @@ mod tests {
             .iter()
             .find(|s| s.content.as_ref() == "b")
             .expect("changed char sits in its own span");
-        assert_eq!(b.style.fg, Some(theme::ADDED_EMPHASIS));
-        // Surrounding (unchanged) characters keep the plain added text colour.
+        assert_eq!(b.style.bg, Some(theme::ADDED_EMPHASIS));
+        assert_eq!(b.style.fg, Some(theme::HIGHLIGHT_FG));
+        assert!(!b.style.add_modifier.contains(Modifier::UNDERLINED));
+        assert!(!b.style.add_modifier.contains(Modifier::BOLD));
+        // Surrounding (unchanged) characters keep the plain added text colour and
+        // carry no patch.
         let a = added[0].iter().find(|s| s.content.as_ref() == "a").unwrap();
         assert_eq!(a.style.fg, Some(theme::ADDED));
+        assert_eq!(a.style.bg, None);
+    }
 
-        // Removed side takes the removed-emphasis colour.
+    #[test]
+    fn emphasis_patch_overrides_the_band_and_works_off_cursor() {
+        let hl = Highlighter::new();
+        // Removed side: the patch is the removed-emphasis colour.
         let removed = cell_lines(
             "abc",
             CellTint::removed(false),
@@ -353,10 +347,10 @@ mod tests {
             .iter()
             .find(|s| s.content.as_ref() == "b")
             .unwrap();
-        assert_eq!(b.style.fg, Some(theme::REMOVED_EMPHASIS));
+        assert_eq!(b.style.bg, Some(theme::REMOVED_EMPHASIS));
 
-        // In the focused band the emphasis colour overrides the neutral band
-        // foreground, sitting on the band background.
+        // In the focused band the patch replaces the band background under the
+        // changed char, while neighbouring chars keep the band.
         let banded = cell_lines(
             "abc",
             CellTint::added(true),
@@ -369,8 +363,29 @@ mod tests {
             .iter()
             .find(|s| s.content.as_ref() == "b")
             .unwrap();
-        assert_eq!(b.style.fg, Some(theme::ADDED_EMPHASIS));
-        assert_eq!(b.style.bg, Some(theme::ADDED_BG));
+        assert_eq!(b.style.bg, Some(theme::ADDED_EMPHASIS));
+        assert_eq!(b.style.fg, Some(theme::HIGHLIGHT_FG));
+        let a = banded[0]
+            .iter()
+            .find(|s| s.content.as_ref() == "a")
+            .unwrap();
+        assert_eq!(a.style.bg, Some(theme::ADDED_BG));
+    }
+
+    #[test]
+    fn emphasis_span_on_a_context_cell_is_ignored() {
+        // Defensive: a context cell carries no emphasis colour, so an emphasis
+        // span (which never occurs there in practice) paints no patch.
+        let hl = Highlighter::new();
+        let lines = cell_lines(
+            "abc",
+            CellTint::plain(),
+            &[ModelSpan::new(1, 2)],
+            &hl,
+            "rs",
+            8,
+        );
+        assert!(lines[0].iter().all(|s| s.style.bg.is_none()));
     }
 
     #[test]
@@ -407,8 +422,8 @@ mod tests {
     }
 
     #[test]
-    fn focused_tints_carry_a_left_border_accent() {
-        // On the focused hunk the changed cells gain a darker left-border colour;
+    fn focused_tints_carry_a_gutter_sign_accent() {
+        // On the focused hunk the changed cells gain a darker gutter/sign accent;
         // off-cursor and context cells carry none.
         assert_eq!(CellTint::added(true).border, Some(theme::ADDED_BORDER));
         assert_eq!(CellTint::removed(true).border, Some(theme::REMOVED_BORDER));
@@ -433,13 +448,16 @@ mod tests {
     #[test]
     fn gutter_band_style_tracks_the_band() {
         // No band → neutral gutter colour.
-        let neutral = gutter_band_style(None);
+        let neutral = gutter_band_style(None, None);
         assert_eq!(neutral.fg, Some(theme::GUTTER));
         assert_eq!(neutral.bg, None);
-        // A band → light foreground on the band background, so the line numbers
-        // stay legible inside the highlight.
-        let banded = gutter_band_style(Some(theme::ADDED_BG));
-        assert_eq!(banded.fg, Some(theme::HIGHLIGHT_FG));
+        // A band with an accent → the accent as the line number on the band
+        // background, so the highlight and its accent run across the gutter.
+        let banded = gutter_band_style(Some(theme::ADDED_BG), Some(theme::ADDED_BORDER));
+        assert_eq!(banded.fg, Some(theme::ADDED_BORDER));
         assert_eq!(banded.bg, Some(theme::ADDED_BG));
+        // A band with no accent falls back to a light, readable foreground.
+        let no_accent = gutter_band_style(Some(theme::REMOVED_BG), None);
+        assert_eq!(no_accent.fg, Some(theme::HIGHLIGHT_FG));
     }
 }

@@ -174,14 +174,14 @@ fn sub_lines(
     gutter_w: usize,
 ) -> Vec<Line<'static>> {
     let cells = cell::cell_lines(sub.text, sub.tint, sub.emphasis, highlighter, ext, text_w);
-    let gut_style = cell::gutter_band_style(sub.tint.bg);
-    let border_fg = sub.tint.border.unwrap_or(theme::CURSOR);
+    let gut_style = cell::gutter_band_style(sub.tint.bg, sub.tint.border);
     let mut lines = Vec::with_capacity(cells.len());
     for (i, cell) in cells.into_iter().enumerate() {
         let first = i == 0;
-        // The cursor bar marks only the first visual line of each sub-line.
+        // The cursor bar marks only the first visual line of each sub-line; the
+        // red/green accent lives on the gutters and the sign, not the bar.
         let bar = if on_cursor_hunk && first { "▌" } else { " " };
-        let mut bar_style = Style::default().fg(border_fg);
+        let mut bar_style = Style::default().fg(theme::CURSOR);
         if let Some(bg) = sub.tint.bg {
             bar_style = bar_style.bg(bg);
         }
@@ -210,10 +210,13 @@ fn sub_lines(
     lines
 }
 
-/// The two-cell sign column ("- ", "+ ", "  "), styled to sit inside the row's
-/// band (on the focused hunk) or to match its plain text colour otherwise.
+/// The two-cell sign column ("- ", "+ ", "  "). On the focused hunk the sign
+/// takes the side's accent; off-cursor it matches the line's plain text colour;
+/// on context rows it is the neutral gutter colour. Its background sits inside
+/// the row's band when there is one.
 fn sign_span(sign: char, tint: CellTint) -> Span<'static> {
-    let mut style = Style::default().fg(tint.fg.unwrap_or(theme::GUTTER));
+    let fg = tint.border.or(tint.fg).unwrap_or(theme::GUTTER);
+    let mut style = Style::default().fg(fg);
     if let Some(bg) = tint.bg {
         style = style.bg(bg);
     }
@@ -312,16 +315,19 @@ mod tests {
     }
 
     #[test]
-    fn each_inline_line_carries_its_own_left_border() {
-        // Grouping makes every displayed line its own unit, so on the focused
-        // hunk each gets a left bar in its side's border colour: red for a
-        // removal, green for an addition.
+    fn focused_inline_lines_carry_a_cursor_bar_and_accented_gutters() {
+        // On the focused hunk every displayed line gets a cursor-coloured left
+        // bar, and its gutter takes the side's accent: red for a removal, green
+        // for an addition.
         let row = DiffRow::modified(2, 2, "old", "new", vec![], vec![]);
         let lines = render(row, 60, true);
         assert_eq!(lines[0].spans[0].content.as_ref(), "▌");
-        assert_eq!(lines[0].spans[0].style.fg, Some(theme::REMOVED_BORDER));
+        assert_eq!(lines[0].spans[0].style.fg, Some(theme::CURSOR));
         assert_eq!(lines[1].spans[0].content.as_ref(), "▌");
-        assert_eq!(lines[1].spans[0].style.fg, Some(theme::ADDED_BORDER));
+        assert_eq!(lines[1].spans[0].style.fg, Some(theme::CURSOR));
+        // spans[1] is the old gutter, styled with the sub-line's accent.
+        assert_eq!(lines[0].spans[1].style.fg, Some(theme::REMOVED_BORDER));
+        assert_eq!(lines[1].spans[1].style.fg, Some(theme::ADDED_BORDER));
     }
 
     #[test]
@@ -405,9 +411,10 @@ mod tests {
     }
 
     #[test]
-    fn focused_run_bands_the_gutters_and_border() {
+    fn focused_run_bands_the_gutters_and_accents_them() {
         // On the focused hunk a grouped removal carries the red band across both
-        // gutters (the spans between the bar and the sign) and a red left bar.
+        // gutters (the spans between the bar and the sign), the red accent as the
+        // line number, and a cursor-coloured left bar.
         let run = vec![DiffRow::removed(4, "gone")];
         let lines = run_lines(
             &run,
@@ -421,8 +428,9 @@ mod tests {
                 budget: 100,
             },
         );
-        assert_eq!(lines[0].spans[0].style.fg, Some(theme::REMOVED_BORDER));
+        assert_eq!(lines[0].spans[0].style.fg, Some(theme::CURSOR)); // bar
         assert_eq!(lines[0].spans[1].style.bg, Some(theme::REMOVED_BG)); // old gutter
+        assert_eq!(lines[0].spans[1].style.fg, Some(theme::REMOVED_BORDER));
         assert_eq!(lines[0].spans[2].style.bg, Some(theme::REMOVED_BG)); // new gutter
     }
 
@@ -442,11 +450,12 @@ mod tests {
 
     #[test]
     fn sign_span_styles_band_text_and_neutral() {
-        // Banded (focused added): "+ " on a green background.
+        // Banded (focused added): "+ " in the green accent on a green background.
         let s = sign_span('+', CellTint::added(true));
         assert_eq!(s.content.as_ref(), "+ ");
+        assert_eq!(s.style.fg, Some(theme::ADDED_BORDER));
         assert_eq!(s.style.bg, Some(theme::ADDED_BG));
-        // Off-cursor added: green text, no background.
+        // Off-cursor added: green text, no accent, no background.
         let s = sign_span('+', CellTint::added(false));
         assert_eq!(s.style.fg, Some(theme::ADDED));
         assert_eq!(s.style.bg, None);
