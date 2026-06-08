@@ -20,31 +20,40 @@ pub const MIN_GUTTER: usize = 4;
 /// How one text column is coloured. `fg = None` means "use syntax colours"
 /// (context rows). `bg = Some` fills the whole column — text *and* trailing
 /// padding — which is how the current hunk's changed lines become a band rather
-/// than just coloured text.
+/// than just coloured text. `border = Some` is the left-margin accent that, on
+/// the focused hunk, marks the row in the gutter bar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CellTint {
     pub fg: Option<Color>,
     pub bg: Option<Color>,
+    pub border: Option<Color>,
 }
 
 impl CellTint {
-    /// Context text: syntax-coloured, no band.
+    /// Context text: syntax-coloured, no band, no border.
     pub fn plain() -> CellTint {
-        CellTint { fg: None, bg: None }
+        CellTint {
+            fg: None,
+            bg: None,
+            border: None,
+        }
     }
 
-    /// An added cell. In the focused hunk it is a green band with neutral text;
-    /// elsewhere it keeps the plain green-on-default text of the wider diff.
+    /// An added cell. In the focused hunk it is a green band with neutral text
+    /// and a darker green left border; elsewhere it keeps the plain
+    /// green-on-default text of the wider diff.
     pub fn added(on_cursor: bool) -> CellTint {
         if on_cursor {
             CellTint {
                 fg: Some(theme::HIGHLIGHT_FG),
                 bg: Some(theme::ADDED_BG),
+                border: Some(theme::ADDED_BORDER),
             }
         } else {
             CellTint {
                 fg: Some(theme::ADDED),
                 bg: None,
+                border: None,
             }
         }
     }
@@ -55,11 +64,13 @@ impl CellTint {
             CellTint {
                 fg: Some(theme::HIGHLIGHT_FG),
                 bg: Some(theme::REMOVED_BG),
+                border: Some(theme::REMOVED_BORDER),
             }
         } else {
             CellTint {
                 fg: Some(theme::REMOVED),
                 bg: None,
+                border: None,
             }
         }
     }
@@ -184,6 +195,16 @@ fn pad_style(bg: Option<Color>) -> Style {
 /// The neutral style for gutters, separators, and padding.
 pub fn gutter_style() -> Style {
     Style::default().fg(theme::GUTTER)
+}
+
+/// Style for a line-number gutter. On the focused hunk's changed sides it picks
+/// up the band background (with a light, readable foreground) so the highlight
+/// runs across the gutter too; elsewhere it is the neutral gutter colour.
+pub fn gutter_band_style(bg: Option<Color>) -> Style {
+    match bg {
+        Some(b) => Style::default().fg(theme::HIGHLIGHT_FG).bg(b),
+        None => gutter_style(),
+    }
 }
 
 /// A line-number gutter ("…NNNN "), or blank when the side is absent. Width is
@@ -313,5 +334,29 @@ mod tests {
         assert_eq!(t, t);
         assert_ne!(t, CellTint::plain());
         assert!(!format!("{t:?}").is_empty());
+    }
+
+    #[test]
+    fn focused_tints_carry_a_left_border_accent() {
+        // On the focused hunk the changed cells gain a darker left-border colour;
+        // off-cursor and context cells carry none.
+        assert_eq!(CellTint::added(true).border, Some(theme::ADDED_BORDER));
+        assert_eq!(CellTint::removed(true).border, Some(theme::REMOVED_BORDER));
+        assert_eq!(CellTint::added(false).border, None);
+        assert_eq!(CellTint::removed(false).border, None);
+        assert_eq!(CellTint::plain().border, None);
+    }
+
+    #[test]
+    fn gutter_band_style_tracks_the_band() {
+        // No band → neutral gutter colour.
+        let neutral = gutter_band_style(None);
+        assert_eq!(neutral.fg, Some(theme::GUTTER));
+        assert_eq!(neutral.bg, None);
+        // A band → light foreground on the band background, so the line numbers
+        // stay legible inside the highlight.
+        let banded = gutter_band_style(Some(theme::ADDED_BG));
+        assert_eq!(banded.fg, Some(theme::HIGHLIGHT_FG));
+        assert_eq!(banded.bg, Some(theme::ADDED_BG));
     }
 }

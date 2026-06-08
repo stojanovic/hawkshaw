@@ -3,9 +3,12 @@
 //! highlighting, and intra-line emphasis.
 //!
 //! Where the split view ([`super::side`]) places old and new side by side, the
-//! inline view stacks them: a `Modified` row becomes a removed line immediately
-//! followed by an added line, the familiar unified-diff shape. Per-line colour —
-//! including the focused hunk's red/green band — is shared via [`super::cell`].
+//! inline view stacks them. A contiguous run of changed rows is shown **grouped
+//! part by part** — every removal first, then every addition (the standard
+//! unified-diff block, [`run_lines`]) — rather than removal/addition interleaved
+//! row by row, which reads far more easily for a reformatted block. Per-line
+//! colour, including the focused hunk's red/green band and left border, is shared
+//! via [`super::cell`].
 
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
@@ -26,7 +29,8 @@ pub fn text_width(total_width: usize, gutter_w: usize) -> usize {
     total_width.saturating_sub(overhead(gutter_w)).max(1)
 }
 
-/// One stacked sub-line of an inline row (a `Modified` row yields two).
+/// One sub-line of the inline view: a context line, or one side (`-`/`+`) of a
+/// change.
 struct Sub<'a> {
     sign: char,
     old_lineno: Option<u32>,
@@ -36,58 +40,56 @@ struct Sub<'a> {
     emphasis: &'a [ChangeSpan],
 }
 
-/// Decompose a diff row into its inline sub-lines, in display order.
-fn subs(row: &DiffRow, on_cursor: bool) -> Vec<Sub<'_>> {
-    let old_text = row.old_text.as_deref().unwrap_or("");
-    let new_text = row.new_text.as_deref().unwrap_or("");
-    match row.kind {
-        RowKind::Context => vec![Sub {
-            sign: ' ',
-            old_lineno: row.old_lineno,
-            new_lineno: row.new_lineno,
-            text: old_text,
-            tint: CellTint::plain(),
-            emphasis: &[],
-        }],
-        RowKind::Added => vec![Sub {
-            sign: '+',
-            old_lineno: None,
-            new_lineno: row.new_lineno,
-            text: new_text,
-            tint: CellTint::added(on_cursor),
-            emphasis: &row.new_spans,
-        }],
-        RowKind::Removed => vec![Sub {
-            sign: '-',
-            old_lineno: row.old_lineno,
-            new_lineno: None,
-            text: old_text,
-            tint: CellTint::removed(on_cursor),
-            emphasis: &row.old_spans,
-        }],
-        // A modification reads as a removal stacked above an addition.
-        RowKind::Modified => vec![
-            Sub {
-                sign: '-',
-                old_lineno: row.old_lineno,
-                new_lineno: None,
-                text: old_text,
-                tint: CellTint::removed(on_cursor),
-                emphasis: &row.old_spans,
-            },
-            Sub {
-                sign: '+',
-                old_lineno: None,
-                new_lineno: row.new_lineno,
-                text: new_text,
-                tint: CellTint::added(on_cursor),
-                emphasis: &row.new_spans,
-            },
-        ],
+/// The context sub-line of a row (present on both sides, no band).
+fn context_sub(row: &DiffRow) -> Sub<'_> {
+    Sub {
+        sign: ' ',
+        old_lineno: row.old_lineno,
+        new_lineno: row.new_lineno,
+        text: row.old_text.as_deref().unwrap_or(""),
+        tint: CellTint::plain(),
+        emphasis: &[],
     }
 }
 
-/// Render one diff row as inline (unified) visual lines.
+/// The removed (`-`) side of a row — used for `Removed` and `Modified` rows.
+fn removed_sub(row: &DiffRow, on_cursor: bool) -> Sub<'_> {
+    Sub {
+        sign: '-',
+        old_lineno: row.old_lineno,
+        new_lineno: None,
+        text: row.old_text.as_deref().unwrap_or(""),
+        tint: CellTint::removed(on_cursor),
+        emphasis: &row.old_spans,
+    }
+}
+
+/// The added (`+`) side of a row — used for `Added` and `Modified` rows.
+fn added_sub(row: &DiffRow, on_cursor: bool) -> Sub<'_> {
+    Sub {
+        sign: '+',
+        old_lineno: None,
+        new_lineno: row.new_lineno,
+        text: row.new_text.as_deref().unwrap_or(""),
+        tint: CellTint::added(on_cursor),
+        emphasis: &row.new_spans,
+    }
+}
+
+/// Decompose a single diff row into its inline sub-lines, in display order: a
+/// `Modified` row reads as a removal stacked above an addition.
+fn subs(row: &DiffRow, on_cursor: bool) -> Vec<Sub<'_>> {
+    match row.kind {
+        RowKind::Context => vec![context_sub(row)],
+        RowKind::Removed => vec![removed_sub(row, on_cursor)],
+        RowKind::Added => vec![added_sub(row, on_cursor)],
+        RowKind::Modified => vec![removed_sub(row, on_cursor), added_sub(row, on_cursor)],
+    }
+}
+
+/// Render one diff row as inline visual lines (a `Modified` row yields two). The
+/// body uses this for context rows; runs of changed rows go through
+/// [`run_lines`], which regroups them part by part.
 pub fn row_lines(
     fr: &FlatRow,
     text_w: usize,
@@ -98,37 +100,110 @@ pub fn row_lines(
 ) -> Vec<Line<'static>> {
     let mut lines = Vec::new();
     for sub in subs(fr.row, on_cursor_hunk) {
-        let cells = cell::cell_lines(sub.text, sub.tint, sub.emphasis, highlighter, ext, text_w);
-        for (i, cell) in cells.into_iter().enumerate() {
-            let sub_first = i == 0;
-            // The cursor bar marks only the very first visual line of the row.
-            let cursor = if on_cursor_hunk && lines.is_empty() {
-                "▌"
-            } else {
-                " "
-            };
-            // Gutters and the sign show on the first visual line of each sub.
-            let old_gutter = if sub_first {
-                cell::gutter(sub.old_lineno, gutter_w)
-            } else {
-                cell::blank_gutter(gutter_w)
-            };
-            let new_gutter = if sub_first {
-                cell::gutter(sub.new_lineno, gutter_w)
-            } else {
-                cell::blank_gutter(gutter_w)
-            };
-            let sign = if sub_first { sub.sign } else { ' ' };
+        lines.extend(sub_lines(
+            &sub,
+            text_w,
+            on_cursor_hunk,
+            highlighter,
+            ext,
+            gutter_w,
+        ));
+    }
+    lines
+}
 
-            let mut spans = vec![
-                Span::styled(cursor.to_string(), Style::default().fg(theme::CURSOR)),
-                Span::styled(old_gutter, cell::gutter_style()),
-                Span::styled(new_gutter, cell::gutter_style()),
-                sign_span(sign, sub.tint),
-            ];
-            spans.extend(cell);
-            lines.push(Line::from(spans));
+/// The visible slice of a grouped run: `skip` leading grouped sub-lines are
+/// dropped (the portion scrolled above the viewport) and at most `budget` visual
+/// lines are produced before rendering stops.
+pub struct RunWindow {
+    pub skip: usize,
+    pub budget: usize,
+}
+
+/// Render a contiguous run of changed rows **grouped part by part**: every
+/// removal first, then every addition (the standard unified-diff block), instead
+/// of removal/addition interleaved row by row.
+pub fn run_lines(
+    run: &[DiffRow],
+    text_w: usize,
+    on_cursor_hunk: bool,
+    highlighter: &Highlighter,
+    ext: &str,
+    gutter_w: usize,
+    window: RunWindow,
+) -> Vec<Line<'static>> {
+    let mut grouped: Vec<Sub> = Vec::new();
+    for row in run {
+        if matches!(row.kind, RowKind::Removed | RowKind::Modified) {
+            grouped.push(removed_sub(row, on_cursor_hunk));
         }
+    }
+    for row in run {
+        if matches!(row.kind, RowKind::Added | RowKind::Modified) {
+            grouped.push(added_sub(row, on_cursor_hunk));
+        }
+    }
+    let mut lines = Vec::new();
+    for sub in grouped.into_iter().skip(window.skip) {
+        if lines.len() >= window.budget {
+            break;
+        }
+        lines.extend(sub_lines(
+            &sub,
+            text_w,
+            on_cursor_hunk,
+            highlighter,
+            ext,
+            gutter_w,
+        ));
+    }
+    lines
+}
+
+/// Render one inline sub-line, soft-wrapping its text. On the focused hunk the
+/// cursor bar marks the sub-line's first visual row with its left-border accent,
+/// and the line-number gutters and sign column pick up the band.
+fn sub_lines(
+    sub: &Sub,
+    text_w: usize,
+    on_cursor_hunk: bool,
+    highlighter: &Highlighter,
+    ext: &str,
+    gutter_w: usize,
+) -> Vec<Line<'static>> {
+    let cells = cell::cell_lines(sub.text, sub.tint, sub.emphasis, highlighter, ext, text_w);
+    let gut_style = cell::gutter_band_style(sub.tint.bg);
+    let border_fg = sub.tint.border.unwrap_or(theme::CURSOR);
+    let mut lines = Vec::with_capacity(cells.len());
+    for (i, cell) in cells.into_iter().enumerate() {
+        let first = i == 0;
+        // The cursor bar marks only the first visual line of each sub-line.
+        let bar = if on_cursor_hunk && first { "▌" } else { " " };
+        let mut bar_style = Style::default().fg(border_fg);
+        if let Some(bg) = sub.tint.bg {
+            bar_style = bar_style.bg(bg);
+        }
+        // Gutters and the sign show on the first visual line only.
+        let old_gutter = if first {
+            cell::gutter(sub.old_lineno, gutter_w)
+        } else {
+            cell::blank_gutter(gutter_w)
+        };
+        let new_gutter = if first {
+            cell::gutter(sub.new_lineno, gutter_w)
+        } else {
+            cell::blank_gutter(gutter_w)
+        };
+        let sign = if first { sub.sign } else { ' ' };
+
+        let mut spans = vec![
+            Span::styled(bar.to_string(), bar_style),
+            Span::styled(old_gutter, gut_style),
+            Span::styled(new_gutter, gut_style),
+            sign_span(sign, sub.tint),
+        ];
+        spans.extend(cell);
+        lines.push(Line::from(spans));
     }
     lines
 }
@@ -235,11 +310,118 @@ mod tests {
     }
 
     #[test]
-    fn cursor_bar_marks_only_the_first_line_of_a_modified_row() {
+    fn each_inline_line_carries_its_own_left_border() {
+        // Grouping makes every displayed line its own unit, so on the focused
+        // hunk each gets a left bar in its side's border colour: red for a
+        // removal, green for an addition.
         let row = DiffRow::modified(2, 2, "old", "new", vec![], vec![]);
         let lines = render(row, 60, true);
-        assert!(text(&lines[0]).starts_with('▌'));
-        assert!(text(&lines[1]).starts_with(' '));
+        assert_eq!(lines[0].spans[0].content.as_ref(), "▌");
+        assert_eq!(lines[0].spans[0].style.fg, Some(theme::REMOVED_BORDER));
+        assert_eq!(lines[1].spans[0].content.as_ref(), "▌");
+        assert_eq!(lines[1].spans[0].style.fg, Some(theme::ADDED_BORDER));
+    }
+
+    #[test]
+    fn run_lines_group_removals_before_additions() {
+        // A run of modified rows is shown as every removal, then every addition —
+        // not interleaved row by row.
+        let run = vec![
+            DiffRow::modified(1, 1, "a old", "a new", vec![], vec![]),
+            DiffRow::modified(2, 2, "b old", "b new", vec![], vec![]),
+        ];
+        let lines = run_lines(
+            &run,
+            40,
+            false,
+            &Highlighter::new(),
+            "rs",
+            MIN_GUTTER,
+            RunWindow {
+                skip: 0,
+                budget: 100,
+            },
+        );
+        let texts: Vec<String> = lines.iter().map(text).collect();
+        assert_eq!(texts.len(), 4);
+        assert!(texts[0].contains("- a old"));
+        assert!(texts[1].contains("- b old"));
+        assert!(texts[2].contains("+ a new"));
+        assert!(texts[3].contains("+ b new"));
+    }
+
+    #[test]
+    fn run_lines_sort_removed_added_and_modified_into_two_groups() {
+        // Pure removals, pure additions and modifications all sort into the two
+        // groups (removals first), exercising each side's selector.
+        let run = vec![
+            DiffRow::removed(1, "drop me"),
+            DiffRow::added(1, "fresh"),
+            DiffRow::modified(2, 2, "was", "now", vec![], vec![]),
+        ];
+        let lines = run_lines(
+            &run,
+            40,
+            false,
+            &Highlighter::new(),
+            "rs",
+            MIN_GUTTER,
+            RunWindow {
+                skip: 0,
+                budget: 100,
+            },
+        );
+        let texts: Vec<String> = lines.iter().map(text).collect();
+        assert!(texts[0].contains("- drop me"));
+        assert!(texts[1].contains("- was"));
+        assert!(texts[2].contains("+ fresh"));
+        assert!(texts[3].contains("+ now"));
+    }
+
+    #[test]
+    fn run_lines_skip_and_budget_bound_the_output() {
+        let run = vec![
+            DiffRow::removed(1, "r0"),
+            DiffRow::removed(2, "r1"),
+            DiffRow::added(1, "a0"),
+            DiffRow::added(2, "a1"),
+        ];
+        // skip drops leading grouped sub-lines; budget caps how many are emitted.
+        let lines = run_lines(
+            &run,
+            40,
+            false,
+            &Highlighter::new(),
+            "rs",
+            MIN_GUTTER,
+            RunWindow { skip: 1, budget: 2 },
+        );
+        let texts: Vec<String> = lines.iter().map(text).collect();
+        assert_eq!(texts.len(), 2);
+        assert!(texts[0].contains("- r1")); // r0 skipped
+        assert!(texts[1].contains("+ a0")); // budget stops before a1
+    }
+
+    #[test]
+    fn focused_run_bands_the_gutters_and_border() {
+        // On the focused hunk a grouped removal carries the red band across both
+        // gutters (the spans between the bar and the sign) and a red left bar.
+        let run = vec![DiffRow::removed(4, "gone")];
+        let lines = run_lines(
+            &run,
+            40,
+            true,
+            &Highlighter::new(),
+            "rs",
+            MIN_GUTTER,
+            RunWindow {
+                skip: 0,
+                budget: 100,
+            },
+        );
+        assert_eq!(lines[0].spans[0].style.fg, Some(theme::REMOVED_BORDER));
+        assert_eq!(lines[0].spans[1].style.bg, Some(theme::REMOVED_BG)); // old gutter
+        assert_eq!(lines[0].spans[2].style.bg, Some(theme::REMOVED_BG)); // new gutter
     }
 
     #[test]

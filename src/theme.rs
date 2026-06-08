@@ -16,11 +16,18 @@ pub const ADDED: Color = Color::Green;
 pub const REMOVED: Color = Color::Red;
 
 /// Background fill for the *current* hunk's added lines / new side. The focused
-/// hunk is highlighted with a colour band rather than mere text colour, so the
-/// change you are deciding on stands out from the surrounding diff.
-pub const ADDED_BG: Color = Color::Rgb(30, 66, 40);
+/// hunk is highlighted with a colour band — running across its line-number
+/// gutters as well as the text — so the change you are deciding on stands out
+/// from the surrounding diff.
+pub const ADDED_BG: Color = Color::Indexed(76);
 /// Background fill for the current hunk's removed lines / old side.
-pub const REMOVED_BG: Color = Color::Rgb(82, 30, 36);
+pub const REMOVED_BG: Color = Color::Indexed(160);
+/// Left-margin border accent for the current hunk's added lines: a darker green
+/// than [`ADDED_BG`], drawn as the vertical bar at the very left of the row.
+pub const ADDED_BORDER: Color = Color::Indexed(70);
+/// Left-margin border accent for the current hunk's removed lines: a darker red
+/// than [`REMOVED_BG`].
+pub const REMOVED_BORDER: Color = Color::Indexed(88);
 /// Foreground for text sitting on a highlight background — a light neutral that
 /// reads on both the added and removed bands.
 pub const HIGHLIGHT_FG: Color = Color::Rgb(228, 228, 230);
