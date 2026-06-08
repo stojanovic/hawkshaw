@@ -169,6 +169,36 @@ fn binary_file_change_produces_an_entry_without_text_hunks() {
 }
 
 #[test]
+fn gitignored_unstaged_files_are_excluded() {
+    let s = Scratch::new();
+    s.write(".gitignore", "ignored.txt\nbuild/\n");
+    s.write("seed.txt", "seed\n");
+    s.commit_all("init");
+
+    // An unstaged, git-ignored file (and a whole ignored directory) must not
+    // appear in the snapshot, while a normal untracked file still does.
+    s.write("ignored.txt", "secret\n");
+    s.write("build/artifact.o", "binary-ish\n");
+    s.write("tracked_new.txt", "review me\n");
+
+    let repo = Repo::open(s.path()).unwrap();
+    let paths = paths_of(&repo.snapshot().unwrap());
+
+    assert!(
+        !paths.iter().any(|p| p.contains("ignored.txt")),
+        "git-ignored files must be excluded, got {paths:?}"
+    );
+    assert!(
+        !paths.iter().any(|p| p.contains("build/")),
+        "files under an ignored directory must be excluded, got {paths:?}"
+    );
+    assert!(
+        paths.iter().any(|p| p == "tracked_new.txt"),
+        "non-ignored untracked files must still appear, got {paths:?}"
+    );
+}
+
+#[test]
 fn open_rejects_a_non_repo_directory() {
     let dir = tempfile::tempdir().unwrap();
     assert!(Repo::open(dir.path()).is_err());

@@ -13,6 +13,7 @@ use crossterm::event::Event;
 use ratatui::backend::Backend;
 use ratatui::Terminal;
 
+use crate::clip::Clipboard;
 use crate::event::{dispatch, Outcome};
 use crate::git::VerdictApply;
 use crate::model::App;
@@ -31,6 +32,7 @@ pub fn run<B: Backend, E: EventSource>(
     events: &mut E,
     app: &mut App,
     apply: &dyn VerdictApply,
+    clipboard: &mut dyn Clipboard,
 ) -> Result<()> {
     // Syntax/theme sets are loaded once and reused for every frame.
     let highlighter = Highlighter::new();
@@ -43,6 +45,11 @@ pub fn run<B: Backend, E: EventSource>(
             // Resize re-renders on the next iteration; mouse/focus/paste ignored.
             _ => false,
         };
+        // A `c` press leaves the payload here for the terminal's clipboard.
+        if let Some(text) = app.pending_copy.as_deref() {
+            clipboard.copy(text)?;
+            app.pending_copy = None;
+        }
         if quit {
             break;
         }
@@ -63,7 +70,7 @@ pub fn summary_line(app: &App) -> String {
 mod tests {
     use super::*;
     use crate::git::VerdictApply;
-    use crate::model::{FileEntry, FileStatus, Hunk, Verdict};
+    use crate::model::{DiffRow, FileEntry, FileStatus, Hunk, Verdict};
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
     use ratatui::backend::TestBackend;
     use std::collections::VecDeque;
@@ -86,6 +93,31 @@ mod tests {
             self.queue
                 .pop_front()
                 .unwrap_or_else(|| Err(io::Error::other("script exhausted")))
+        }
+    }
+
+    /// Records clipboard copies; can be made to fail to test error propagation.
+    struct RecordingClipboard {
+        copies: Vec<String>,
+        fail: bool,
+    }
+
+    impl RecordingClipboard {
+        fn new() -> Self {
+            Self {
+                copies: Vec::new(),
+                fail: false,
+            }
+        }
+    }
+
+    impl Clipboard for RecordingClipboard {
+        fn copy(&mut self, text: &str) -> Result<()> {
+            if self.fail {
+                anyhow::bail!("clipboard write failed");
+            }
+            self.copies.push(text.to_string());
+            Ok(())
         }
     }
 
@@ -151,7 +183,14 @@ mod tests {
             Ok(press('j')),
             Ok(press('q')),
         ]);
-        run(&mut term, &mut events, &mut app, &NoopApply).unwrap();
+        run(
+            &mut term,
+            &mut events,
+            &mut app,
+            &NoopApply,
+            &mut RecordingClipboard::new(),
+        )
+        .unwrap();
         // A frame was drawn at least once (empty tree → clean-tree header).
         let buf = term.backend().buffer().clone();
         let text: String = buf.content().iter().map(|c| c.symbol()).collect();
@@ -163,7 +202,14 @@ mod tests {
         let mut term = terminal();
         let mut app = App::new(vec![]);
         let mut events = Scripted::new(vec![Ok(Event::FocusGained), Ok(press('q'))]);
-        run(&mut term, &mut events, &mut app, &NoopApply).unwrap();
+        run(
+            &mut term,
+            &mut events,
+            &mut app,
+            &NoopApply,
+            &mut RecordingClipboard::new(),
+        )
+        .unwrap();
     }
 
     #[test]
@@ -178,7 +224,51 @@ mod tests {
         let mut term = terminal();
         let mut app = App::new(vec![]);
         let mut events = Scripted::new(vec![Err(io::Error::other("read failed"))]);
-        let err = run(&mut term, &mut events, &mut app, &NoopApply).unwrap_err();
+        let err = run(
+            &mut term,
+            &mut events,
+            &mut app,
+            &NoopApply,
+            &mut RecordingClipboard::new(),
+        )
+        .unwrap_err();
         assert_eq!(err.to_string(), "read failed");
+    }
+
+    fn app_with_a_hunk() -> App {
+        let hunk = Hunk::new(2, 2, vec![DiffRow::added(2, "added line")], "");
+        App::new(vec![FileEntry::new(
+            "f.txt",
+            FileStatus::Modified,
+            vec![hunk],
+        )])
+    }
+
+    #[test]
+    fn copy_request_is_handed_to_the_clipboard() {
+        let mut term = terminal();
+        let mut app = app_with_a_hunk();
+        // c copies; q then y confirm-quit past the still-pending hunk.
+        let mut events = Scripted::new(vec![Ok(press('c')), Ok(press('q')), Ok(press('y'))]);
+        let mut clip = RecordingClipboard::new();
+        run(&mut term, &mut events, &mut app, &NoopApply, &mut clip).unwrap();
+        assert_eq!(clip.copies.len(), 1);
+        assert!(clip.copies[0].starts_with("f.txt\n"));
+        assert!(clip.copies[0].contains("+added line"));
+        // The request was drained, not left dangling.
+        assert!(app.pending_copy.is_none());
+    }
+
+    #[test]
+    fn clipboard_error_propagates() {
+        let mut term = terminal();
+        let mut app = app_with_a_hunk();
+        let mut events = Scripted::new(vec![Ok(press('c'))]);
+        let mut clip = RecordingClipboard {
+            copies: Vec::new(),
+            fail: true,
+        };
+        let err = run(&mut term, &mut events, &mut app, &NoopApply, &mut clip).unwrap_err();
+        assert_eq!(err.to_string(), "clipboard write failed");
     }
 }

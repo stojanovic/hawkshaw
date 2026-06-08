@@ -49,11 +49,13 @@ hawkshaw --version
 | `g` / `G`, `Home` / `End` | top / bottom |
 | `J` / `K` | next / previous hunk |
 | `h` / `l`, `←` / `→` | previous / next file |
+| `t` | toggle split / inline (unified) view |
 | `y` / `n` | stage / skip the current hunk |
 | `Y` / `N` | stage / skip every remaining hunk in the file |
 | `dd` | discard the current hunk (confirm) |
 | `DD` | discard the whole file → HEAD (confirm) |
 | `u` | undo the last verdict |
+| `c` | copy the file path + current hunk (as a diff) to the clipboard |
 | `r` | refresh (re-read git status) |
 | `?` | help overlay |
 | `q` | quit (warns if hunks are undecided) |
@@ -61,9 +63,20 @@ hawkshaw --version
 Discards are destructive and always confirm first; for an untracked file,
 discard deletes the file.
 
+`c` copies the current file path followed by its hunk as a unified diff —
+handy for pasting into an AI assistant to ask about the change. It uses the
+OSC 52 terminal escape, so it sets the system clipboard even over SSH, on
+terminals that support it (iTerm2, kitty, WezTerm, Alacritty, foot, and tmux
+with `set-clipboard on`).
+
 ## Presentation
 
-- **Side-by-side** diff: old (−) left, new (+) right, with changed lines aligned.
+- **Two layouts, one keystroke**: a **side-by-side** split (old − left, new +
+  right, changed lines aligned) and a **unified inline** view (`-`/`+` stacked,
+  one full-width column for narrower terminals). Toggle with `t`.
+- **Focused-hunk highlight**: the hunk you're deciding on is painted as a
+  red/green background band (removed/added), so the change in play stands out
+  from the surrounding diff — which stays in restrained text colour.
 - **Intra-line** word-level highlighting of what actually changed.
 - **Syntax highlighting** (`syntect`) and dual old/new line-number gutters.
 - **Viewport virtualization** — only the visible window is ever rendered, so it

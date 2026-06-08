@@ -2,7 +2,9 @@
 //! (help / confirm) and the side-by-side body are layered in by later steps.
 
 mod body;
+mod cell;
 mod highlight;
+mod inline;
 mod overlay;
 mod side;
 
@@ -43,13 +45,14 @@ pub fn render(frame: &mut Frame, app: &App, highlighter: &Highlighter) {
 fn draw_header(frame: &mut Frame, area: Rect, app: &App) {
     let text = match app.current_file() {
         Some(file) => format!(
-            " {}  [{}]   file {}/{}   ·   hunk {}/{}",
+            " {}  [{}]   file {}/{}   ·   hunk {}/{}   ·   {}",
             file.path.display(),
             status_label(file.status),
             app.cur_file + 1,
             app.files.len(),
             app.cur_hunk + 1,
             file.hunks.len().max(1),
+            app.view.label(),
         ),
         None => " hawkshaw — working tree clean".to_string(),
     };
@@ -60,12 +63,23 @@ fn draw_header(frame: &mut Frame, area: Rect, app: &App) {
     frame.render_widget(Paragraph::new(text).style(style), area);
 }
 
-fn draw_footer(frame: &mut Frame, area: Rect, _app: &App) {
-    let hint = " j/k scroll · J/K hunk · h/l file · y stage · n skip · dd discard · u undo · ? help · q quit";
-    frame.render_widget(
-        Paragraph::new(hint).style(Style::default().fg(theme::GUTTER)),
-        area,
-    );
+fn draw_footer(frame: &mut Frame, area: Rect, app: &App) {
+    // A transient flash (the copy confirmation) takes over the footer; otherwise
+    // it shows the standing key hint.
+    let (text, style) = match &app.flash {
+        Some(msg) => (
+            format!(" {msg}"),
+            Style::default()
+                .fg(theme::CONFIRM_FG)
+                .add_modifier(Modifier::BOLD),
+        ),
+        None => (
+            " j/k scroll · J/K hunk · h/l file · t view · y stage · n skip · dd discard · u undo · c copy · ? help · q quit"
+                .to_string(),
+            Style::default().fg(theme::GUTTER),
+        ),
+    };
+    frame.render_widget(Paragraph::new(text).style(style), area);
 }
 
 fn status_label(status: FileStatus) -> &'static str {
@@ -118,6 +132,16 @@ mod tests {
         let text = buffer_text(&modified_app(), 120, 6);
         assert!(text.contains("new line here")); // body
         assert!(text.contains("q quit")); // footer (needs the wide layout)
+    }
+
+    #[test]
+    fn footer_shows_flash_message_when_set() {
+        let mut app = modified_app();
+        app.flash = Some("copied to clipboard".to_string());
+        let text = buffer_text(&app, 80, 6);
+        assert!(text.contains("copied to clipboard"));
+        // The flash replaces the standing key hint while it is showing.
+        assert!(!text.contains("j/k scroll"));
     }
 
     #[test]

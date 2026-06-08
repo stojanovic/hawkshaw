@@ -10,9 +10,10 @@ use ratatui::text::Line;
 use ratatui::widgets::Paragraph;
 use ratatui::Frame;
 
+use super::cell::MIN_GUTTER;
 use super::highlight::Highlighter;
-use super::side::{column_width, row_lines, MIN_GUTTER};
-use crate::model::{App, FileEntry, FlatRow};
+use super::{inline, side};
+use crate::model::{App, FileEntry, FlatRow, ViewMode};
 
 /// Draw the body region: the visible window of the current file's rows, laid
 /// out side by side with syntax highlighting.
@@ -47,7 +48,11 @@ fn visible_lines(
         .or_else(|| file.path.file_name().and_then(|n| n.to_str()))
         .unwrap_or("");
     let gutter_w = gutter_width(file);
-    let col_width = column_width(width, gutter_w);
+    // Split shares the width between two columns; inline gives it all to one.
+    let col_width = match app.view {
+        ViewMode::Split => side::column_width(width, gutter_w),
+        ViewMode::Inline => inline::text_width(width, gutter_w),
+    };
     let max_scroll = total.saturating_sub(height);
     let scroll = app.scroll.min(max_scroll);
 
@@ -66,14 +71,15 @@ fn visible_lines(
                     break 'outer;
                 }
                 let fr = FlatRow { hunk_idx, row };
-                lines.extend(row_lines(
-                    &fr,
-                    col_width,
-                    on_cursor,
-                    highlighter,
-                    ext,
-                    gutter_w,
-                ));
+                let visual = match app.view {
+                    ViewMode::Split => {
+                        side::row_lines(&fr, col_width, on_cursor, highlighter, ext, gutter_w)
+                    }
+                    ViewMode::Inline => {
+                        inline::row_lines(&fr, col_width, on_cursor, highlighter, ext, gutter_w)
+                    }
+                };
+                lines.extend(visual);
             }
             row_index += 1;
         }
@@ -98,7 +104,7 @@ fn gutter_width(file: &FileEntry) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{DiffRow, FileEntry, FileStatus, Hunk};
+    use crate::model::{DiffRow, FileEntry, FileStatus, Hunk, ViewMode};
 
     fn file_with(rows: Vec<DiffRow>) -> App {
         let hunk = Hunk::new(1, 1, rows, "patch");
@@ -207,6 +213,28 @@ mod tests {
         )]);
         let out = lines(&app, 80, 4);
         assert!(line_text(&out[0]).contains("all: build"));
+    }
+
+    #[test]
+    fn inline_view_stacks_a_modified_row_into_two_lines() {
+        let split = file_with(vec![DiffRow::modified(
+            1,
+            1,
+            "old line",
+            "new line",
+            vec![],
+            vec![],
+        )]);
+        // Split renders the modified row as one wide side-by-side line.
+        assert_eq!(lines(&split, 120, 10).len(), 1);
+
+        // Inline renders it as a removed line stacked above an added line.
+        let mut inline = split.clone();
+        inline.view = ViewMode::Inline;
+        let out = lines(&inline, 120, 10);
+        assert_eq!(out.len(), 2);
+        assert!(line_text(&out[0]).contains("- old line"));
+        assert!(line_text(&out[1]).contains("+ new line"));
     }
 
     #[test]

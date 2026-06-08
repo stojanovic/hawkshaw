@@ -48,6 +48,8 @@ fn review(
 ) -> Result<Outcome> {
     // Any key consumes a pending chord; only `d`/`D` re-arm it below.
     let armed = app.armed.take();
+    // A transient flash (e.g. the copy confirmation) lasts until the next key.
+    app.flash = None;
     let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
     let half = (body_height / 2).max(1);
 
@@ -128,6 +130,12 @@ fn review(
             }
         }
 
+        // --- view toggle ---
+        KeyCode::Char('t') => app.toggle_view(),
+
+        // --- copy current file + hunk to the clipboard ---
+        KeyCode::Char('c') => copy_current_hunk(app),
+
         // --- misc ---
         KeyCode::Char('?') => app.mode = Mode::Help,
         KeyCode::Char('q') => return Ok(try_quit(app)),
@@ -142,6 +150,17 @@ fn review(
 /// Whether the focused hunk is still awaiting a decision.
 fn pending_here(app: &App) -> bool {
     current_verdict(app).is_some_and(|v| v.is_pending())
+}
+
+/// Stash the current file path + hunk (as a unified diff) for the event loop to
+/// put on the clipboard, and flash a confirmation. A no-op with no focused hunk.
+fn copy_current_hunk(app: &mut App) {
+    let payload = match (app.current_file(), app.current_hunk()) {
+        (Some(file), Some(hunk)) => crate::clip::hunk_payload(file, hunk),
+        _ => return,
+    };
+    app.pending_copy = Some(payload);
+    app.flash = Some("copied file + current hunk to clipboard".to_string());
 }
 
 /// Re-read the working tree, rebuilding the app. Indices and the undo stack are
@@ -755,6 +774,42 @@ mod tests {
     fn unhandled_key_continues() {
         let mut app = app_two_files();
         assert_eq!(run_key(&mut app, key('z')), Outcome::Continue);
+    }
+
+    #[test]
+    fn view_toggle_key_flips_split_and_inline() {
+        use crate::model::ViewMode;
+        let mut app = app_two_files();
+        assert_eq!(app.view, ViewMode::Split);
+        run_key(&mut app, key('t'));
+        assert_eq!(app.view, ViewMode::Inline);
+        run_key(&mut app, key('t'));
+        assert_eq!(app.view, ViewMode::Split);
+    }
+
+    #[test]
+    fn copy_key_stashes_payload_and_flashes() {
+        let mut app = app_two_files();
+        run_key(&mut app, key('c'));
+        let payload = app.pending_copy.as_deref().expect("payload stashed");
+        assert!(payload.starts_with("a.txt\n"));
+        assert!(payload.contains("@@"));
+        assert!(app.flash.is_some());
+        // The flash is transient: the next key clears it.
+        run_key(&mut app, key('j'));
+        assert!(app.flash.is_none());
+    }
+
+    #[test]
+    fn copy_key_with_no_focused_hunk_is_a_no_op() {
+        let mut app = App::new(vec![]);
+        run_key(&mut app, key('c'));
+        assert!(app.pending_copy.is_none());
+        assert!(app.flash.is_none());
+        // A file with no hunks (e.g. binary) likewise yields nothing to copy.
+        let mut binary = App::new(vec![FileEntry::new("b.bin", FileStatus::Modified, vec![])]);
+        run_key(&mut binary, key('c'));
+        assert!(binary.pending_copy.is_none());
     }
 
     #[test]

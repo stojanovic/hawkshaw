@@ -44,6 +44,20 @@ impl EventSource for CrosstermEvents {
     }
 }
 
+/// Real clipboard: an OSC 52 escape written to the terminal, which sets the
+/// system clipboard (and keeps working over SSH on terminals that support it).
+struct Osc52Clipboard;
+
+impl hawkshaw::clip::Clipboard for Osc52Clipboard {
+    fn copy(&mut self, text: &str) -> anyhow::Result<()> {
+        use std::io::Write;
+        let mut out = io::stdout();
+        out.write_all(hawkshaw::clip::osc52(text).as_bytes())?;
+        out.flush()?;
+        Ok(())
+    }
+}
+
 const USAGE: &str = "\
 hawkshaw — review unstaged git changes one hunk at a time
 
@@ -55,9 +69,11 @@ USAGE:
 KEYS (also available in-app via ?):
     j/k scroll   J/K hunk   h/l file   g/G top/bottom   Ctrl-d/u half page
     y/n stage·skip hunk     Y/N whole file     dd/DD discard (confirm)
-    u undo       r refresh  ? help      q quit
+    t split/inline view     c copy file+hunk   u undo   r refresh   ? help   q quit
 
-A wide terminal (>=120 cols) is recommended for the side-by-side view.
+A wide terminal (>=120 cols) is recommended for the side-by-side view; press
+t for a unified inline view that fits narrower terminals. c copies the current
+file path and hunk (as a diff) to the clipboard for pasting into an assistant.
 ";
 
 fn main() -> anyhow::Result<()> {
@@ -82,8 +98,9 @@ fn main() -> anyhow::Result<()> {
     let mut guard = TerminalGuard::enter(CrosstermControl)?;
     let mut terminal = Terminal::new(CrosstermBackend::new(io::stdout()))?;
     let mut events = CrosstermEvents;
+    let mut clipboard = Osc52Clipboard;
 
-    let result = run(&mut terminal, &mut events, &mut app, &repo);
+    let result = run(&mut terminal, &mut events, &mut app, &repo, &mut clipboard);
 
     // Restore the terminal before reporting any error or the summary.
     guard.leave()?;

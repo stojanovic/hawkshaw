@@ -10,10 +10,20 @@ pub const CURSOR: Color = Color::Cyan;
 pub const GUTTER: Color = Color::DarkGray;
 /// Unchanged (context) text.
 pub const CONTEXT: Color = Color::Gray;
-/// Added lines / the new side of a modified line.
+/// Added lines / the new side of a modified line (off-cursor: text colour).
 pub const ADDED: Color = Color::Green;
-/// Removed lines / the old side of a modified line.
+/// Removed lines / the old side of a modified line (off-cursor: text colour).
 pub const REMOVED: Color = Color::Red;
+
+/// Background fill for the *current* hunk's added lines / new side. The focused
+/// hunk is highlighted with a colour band rather than mere text colour, so the
+/// change you are deciding on stands out from the surrounding diff.
+pub const ADDED_BG: Color = Color::Rgb(30, 66, 40);
+/// Background fill for the current hunk's removed lines / old side.
+pub const REMOVED_BG: Color = Color::Rgb(82, 30, 36);
+/// Foreground for text sitting on a highlight background — a light neutral that
+/// reads on both the added and removed bands.
+pub const HIGHLIGHT_FG: Color = Color::Rgb(228, 228, 230);
 
 /// Header bar foreground/background.
 pub const HEADER_FG: Color = Color::Black;
