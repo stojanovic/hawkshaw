@@ -1,13 +1,14 @@
 MAKEFILE_DIR := $(dir $(abspath $(lastword $(MAKEFILE_LIST))))
-PROJECT_DIR  := $(abspath $(MAKEFILE_DIR))
+PROJECT_DIR  := $(abspath $(MAKEFILE_DIR)/../)
 
 DOCKER_IMAGE_NAME ?= hawkshaw
 DOCKER_PLATFORM   ?= linux/arm64
+DOCKER_IMAGE_DIR  ?= $(MAKEFILE_DIR)docker
 
 PROFILE ?= dev
 
-docker-image: Dockerfile
-	docker build --platform $(DOCKER_PLATFORM) -t $(DOCKER_IMAGE_NAME) .
+docker-image: $(DOCKER_IMAGE_DIR)/Dockerfile
+	docker build --platform $(DOCKER_PLATFORM) -t $(DOCKER_IMAGE_NAME) $(DOCKER_IMAGE_DIR)
 
 init: docker-image
 
