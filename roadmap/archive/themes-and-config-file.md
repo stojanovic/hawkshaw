@@ -1,5 +1,13 @@
 # Theme Support + Config File
 
+> **Status: ✅ Fully implemented and archived (2026-06-09).** All planned steps
+> (1–8) shipped, plus follow-ups: theme-set revision (`default` = high-contrast,
+> new `minimal`), minimal-theme comment/emphasis refinements, the wrapped-bottom
+> scroll bugfix, and `F`/`B` full-page navigation. Verified green throughout
+> (fmt, clippy `-D warnings`, full test suite, 100%/100% line/function coverage).
+> Only deferred item: the pre-existing dependency advisories (see "Deferred"
+> below) — out of scope for this work, to be handled separately.
+
 ## Executive Summary
 
 **Current State**
@@ -237,6 +245,23 @@ Three pillars, introduced in dependency order:
 - **Comments**: grey on context lines, but take the line's diff colour on changed lines (`tint.fg.unwrap_or(palette.comment)` when `flat`) — so a comment-only add/remove still reads as a change rather than greying out like context.
 - **Intra-line emphasis**: `Modifier::BOLD | Modifier::UNDERLINED` on the changed chars (bold alone was too weak on already-coloured text). Banded themes keep the background patch.
 Both covered by new `cell.rs` tests; full gate green (233 tests, coverage exits 0).
+---
+
+---
+**Bugfix — wrapped bottom rows unreachable in split** (2026-06-09, unrelated to themes)
+
+Root cause: scroll was counted in logical diff rows, but the body renders soft-wrapped visual lines and clips to the viewport. `clamp_scroll` capped the max at `units - body_height`, so when bottom rows wrapped (common in the narrow split columns) the overflow couldn't be scrolled to — the last lines were unreachable.
+
+Fix (option #1 — measure the tail, preserve virtualization):
+- `src/render/body.rs`: added `wrapped()` / `unit_heights()` / `max_scroll(app, width, height)`. `max_scroll` walks the wrapped visual heights of the **tail** (bounded by the viewport) and caps scroll so the last visual line is always reachable. `unit_heights` mirrors the body's own walk — one entry per split row (taller column) or per inline sub-line (in the grouped removals-then-additions order), so it lines up with `app.scroll`. Re-exported as `crate::render::max_scroll`.
+- `visible_lines` clamps the display scroll with it; `src/event.rs` `review()` clamps `app.scroll` with it (so `j`/`G`/half-page all reach the true bottom). `dispatch`/`review` gained a `body_width` param; `src/app_loop.rs` passes the terminal width.
+- `src/model.rs`: removed the now-superseded `clamp_scroll` / `current_scroll_units` (the max is a layout concern — it needs the column width — so it can't live in the pure model) and their tests.
+- New `body.rs` tests prove the regression is fixed (the last row is revealed at max scroll when rows wrap) and cover the inline grouped path + edge cases.
+
+Verification: `cargo fmt --check` clean; `clippy --all-targets --all-features -- -D warnings` exit 0; `cargo test` → 235 pass; coverage gate exit 0 (body.rs 100% lines/functions; TOTAL 100%/100%, regions 99.35%). Reinstalled.
+
+Known residual (row-granularity limit): if a *single* row wraps to more than a full viewport, scrolling to it pins its top (its own bottom still needs sub-row scroll, which the unit model doesn't have). Rare in practice; documented in `max_scroll`.
+
 ---
 
 ## Affected Files Summary

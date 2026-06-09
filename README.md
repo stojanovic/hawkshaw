@@ -54,6 +54,7 @@ hawkshaw --version
 | Keys | Action |
 |------|--------|
 | `j` / `k`, `↓` / `↑` | scroll a line |
+| `F` / `B` | full page down / up |
 | `Ctrl-d` / `Ctrl-u`, `Space` / `b` | half page down / up |
 | `g` / `G`, `Home` / `End` | top / bottom |
 | `J` / `K` | next / previous hunk |

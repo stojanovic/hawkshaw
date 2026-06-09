@@ -8,6 +8,7 @@ mod inline;
 mod overlay;
 mod side;
 
+pub use body::{max_scroll, scroll_down, scroll_up};
 pub use highlight::Highlighter;
 
 use ratatui::layout::{Constraint, Layout, Rect};
@@ -53,7 +54,7 @@ fn draw_header(frame: &mut Frame, area: Rect, app: &App) {
             file.hunks.len().max(1),
             app.view.label(),
         ),
-        None => " hawkshaw — working tree clean".to_string(),
+        None => " hawkshaw - working tree clean".to_string(),
     };
     let style = Style::default()
         .fg(app.palette.header_fg)

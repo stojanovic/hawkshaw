@@ -10,11 +10,12 @@ use crate::model::{FileStatus, PendingAction};
 use crate::theme::Palette;
 
 const HELP: &[&str] = &[
-    "hawkshaw — keys",
+    "hawkshaw - keys",
     "",
-    "  j / k        scroll line        J / K   prev/next hunk",
-    "  Ctrl-d / u   half page          h / l   prev/next file",
-    "  g / G        top / bottom       t       split / inline view",
+    "  j / k        scroll line          J / K   prev/next hunk",
+    "  F / B        full page            h / l   prev/next file",
+    "  Ctrl-d / u   half page            g / G   top / bottom",
+    "  t            split / inline view",
     "",
     "  y / n        stage / skip hunk",
     "  Y / N        stage / skip whole file",

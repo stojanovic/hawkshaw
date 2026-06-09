@@ -429,20 +429,10 @@ impl App {
         self.current_file().map_or(0, FileEntry::total_rows)
     }
 
-    /// Scroll units for the current file in the active view (0 for an empty app).
-    pub fn current_scroll_units(&self) -> usize {
-        self.current_file().map_or(0, |f| f.scroll_units(self.view))
-    }
-
-    /// Clamp `scroll` so the visible window of `body_height` rows stays within
-    /// the current file's content, in the active view's scroll units
-    /// (pseudocode §4).
-    pub fn clamp_scroll(&mut self, body_height: usize) {
-        let max_scroll = self.current_scroll_units().saturating_sub(body_height);
-        if self.scroll > max_scroll {
-            self.scroll = max_scroll;
-        }
-    }
+    // Scroll clamping lives in the renderer ([`crate::render::max_scroll`]):
+    // the maximum scroll depends on how rows soft-wrap into visual lines, which
+    // is a layout concern (it needs the column width), so it cannot be computed
+    // from the model's logical units alone.
 
     /// Move focus to `hunk_idx` in the current file and scroll it to the top of
     /// the viewport. Out-of-range indices are clamped to the last hunk.
@@ -695,17 +685,13 @@ mod tests {
         )]);
 
         // Split: 2 rows total; inline: 3 sub-lines total (the modified row → 2).
-        assert_eq!(app.current_scroll_units(), 2); // default view is split
-        app.view = ViewMode::Inline;
-        assert_eq!(app.current_scroll_units(), 3);
+        let file = app.current_file().unwrap();
+        assert_eq!(file.scroll_units(ViewMode::Split), 2);
+        assert_eq!(file.scroll_units(ViewMode::Inline), 3);
 
         // goto_hunk in inline lands on the hunk's sub-line offset (modified = 2).
+        app.view = ViewMode::Inline;
         app.goto_hunk(1);
-        assert_eq!(app.scroll, 2);
-
-        // clamp uses inline units: max_scroll = 3 − body 1 = 2.
-        app.scroll = 99;
-        app.clamp_scroll(1);
         assert_eq!(app.scroll, 2);
     }
 
@@ -733,8 +719,6 @@ mod tests {
         app.goto_hunk(3);
         app.advance();
         assert!(app.next_pending().is_none());
-        app.clamp_scroll(10);
-        assert_eq!(app.scroll, 0);
     }
 
     #[test]
@@ -742,22 +726,6 @@ mod tests {
         let mut app = App::new(vec![sample_file()]);
         app.current_hunk_mut().unwrap().verdict = Verdict::Staged;
         assert_eq!(app.current_hunk().unwrap().verdict, Verdict::Staged);
-    }
-
-    #[test]
-    fn clamp_scroll_bounds_to_content() {
-        let mut app = App::new(vec![sample_file()]); // 4 rows total
-        app.scroll = 100;
-        app.clamp_scroll(2);
-        assert_eq!(app.scroll, 2); // max = 4 - 2
-                                   // When body is taller than content, scroll pins to 0.
-        app.scroll = 3;
-        app.clamp_scroll(10);
-        assert_eq!(app.scroll, 0);
-        // Scroll already within range is untouched.
-        app.scroll = 1;
-        app.clamp_scroll(2);
-        assert_eq!(app.scroll, 1);
     }
 
     #[test]

@@ -38,10 +38,13 @@ pub fn run<B: Backend, E: EventSource>(
     let highlighter = Highlighter::for_theme(app.theme);
     loop {
         terminal.draw(|frame| render(frame, app, &highlighter))?;
-        // Body height = total minus the one-line header and footer.
-        let body_height = terminal.size()?.height.saturating_sub(2) as usize;
+        // Body height = total minus the one-line header and footer; width is the
+        // full terminal width (the body spans it).
+        let size = terminal.size()?;
+        let body_height = size.height.saturating_sub(2) as usize;
+        let body_width = size.width as usize;
         let quit = match events.next_event()? {
-            Event::Key(key) => dispatch(app, apply, key, body_height)? == Outcome::Quit,
+            Event::Key(key) => dispatch(app, apply, key, body_height, body_width)? == Outcome::Quit,
             // Resize re-renders on the next iteration; mouse/focus/paste ignored.
             _ => false,
         };
@@ -78,7 +81,7 @@ pub fn completion_message(app: &App) -> Option<String> {
     let total = counts.staged + counts.skipped + counts.discarded;
     let noun = if total == 1 { "hunk" } else { "hunks" };
     Some(format!(
-        "✓ All {total} {noun} reviewed — {} staged · {} skipped · {} discarded",
+        "✓ All {total} {noun} reviewed - {} staged · {} skipped · {} discarded",
         counts.staged, counts.skipped, counts.discarded
     ))
 }
@@ -189,7 +192,7 @@ mod tests {
         let app1 = App::new(vec![FileEntry::new("f.txt", FileStatus::Modified, one)]);
         assert_eq!(
             completion_message(&app1).as_deref(),
-            Some("✓ All 1 hunk reviewed — 0 staged · 1 skipped · 0 discarded")
+            Some("✓ All 1 hunk reviewed - 0 staged · 1 skipped · 0 discarded")
         );
     }
 

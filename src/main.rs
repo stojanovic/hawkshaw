@@ -59,7 +59,7 @@ impl hawkshaw::clip::Clipboard for Osc52Clipboard {
 }
 
 const USAGE: &str = "\
-hawkshaw — review unstaged git changes one hunk at a time
+hawkshaw - review unstaged git changes one hunk at a time
 
 USAGE:
     hawkshaw                  review the current repository's working tree
@@ -72,7 +72,8 @@ CONFIG (~/.hawkshaw/config.toml):
     view  = \"split\"     # split | inline
 
 KEYS (also available in-app via ?):
-    j/k scroll   J/K hunk   h/l file   g/G top/bottom   Ctrl-d/u half page
+    j/k scroll   J/K hunk   h/l file   g/G top/bottom
+    F/B full page   Ctrl-d/u half page
     y/n stage·skip hunk     Y/N whole file     dd/DD discard (confirm)
     t split/inline view     c copy file+hunk   u undo   r refresh   ? help   q quit
 
@@ -101,7 +102,7 @@ fn main() -> anyhow::Result<()> {
     let repo = Repo::open(".")?;
     let files = repo.snapshot()?;
     if files.is_empty() {
-        println!("nothing to review — working tree clean");
+        println!("nothing to review - working tree clean");
         return Ok(());
     }
     let mut app = App::new(files);

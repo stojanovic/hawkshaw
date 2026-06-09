@@ -57,8 +57,7 @@ fn visible_lines(
         ViewMode::Split => side::column_width(width, gutter_w),
         ViewMode::Inline => inline::text_width(width, gutter_w),
     };
-    let max_scroll = total.saturating_sub(height);
-    let scroll = app.scroll.min(max_scroll);
+    let scroll = app.scroll.min(max_scroll(app, width, height));
 
     let mut lines = Vec::new();
     // Running scroll-unit index (visual rows for split, inline sub-lines for
@@ -169,6 +168,138 @@ fn gutter_width(file: &FileEntry) -> usize {
         .max()
         .unwrap_or(1);
     max_lineno.to_string().len().max(MIN_GUTTER)
+}
+
+/// Visual lines one soft-wrapped string occupies in a `width`-wide column. An
+/// empty string still takes one line (the blank cell), matching [`cell`].
+fn wrapped(text: &str, width: usize) -> usize {
+    let n = text.chars().count();
+    if n == 0 {
+        1
+    } else {
+        n.div_ceil(width.max(1))
+    }
+}
+
+/// The wrapped visual height of every scroll unit in the current file, in the
+/// order the body emits them: one entry per row (split, the taller of the two
+/// columns) or per rendered sub-line (inline, in the grouped removals-then-
+/// additions order [`super::inline`] uses). The length equals
+/// [`FileEntry::scroll_units`], so positions line up with `app.scroll`.
+fn unit_heights(file: &FileEntry, view: ViewMode, col_width: usize) -> Vec<usize> {
+    let text_h = |t: &Option<String>| wrapped(t.as_deref().unwrap_or(""), col_width);
+    let mut heights = Vec::new();
+    for hunk in &file.hunks {
+        match view {
+            ViewMode::Split => {
+                for row in &hunk.rows {
+                    heights.push(text_h(&row.old_text).max(text_h(&row.new_text)));
+                }
+            }
+            // Mirror the inline body's walk: context rows pass through one at a
+            // time; a run of changed rows emits every removal, then every addition.
+            ViewMode::Inline => {
+                let rows = &hunk.rows;
+                let mut i = 0;
+                while i < rows.len() {
+                    if rows[i].kind == RowKind::Context {
+                        heights.push(text_h(&rows[i].old_text));
+                        i += 1;
+                    } else {
+                        let mut j = i;
+                        while j < rows.len() && rows[j].kind != RowKind::Context {
+                            j += 1;
+                        }
+                        let run = &rows[i..j];
+                        for row in run {
+                            if matches!(row.kind, RowKind::Removed | RowKind::Modified) {
+                                heights.push(text_h(&row.old_text));
+                            }
+                        }
+                        for row in run {
+                            if matches!(row.kind, RowKind::Added | RowKind::Modified) {
+                                heights.push(text_h(&row.new_text));
+                            }
+                        }
+                        i = j;
+                    }
+                }
+            }
+        }
+    }
+    heights
+}
+
+/// The text-column width for the active view at terminal width `width`.
+fn col_width_for(file: &FileEntry, view: ViewMode, width: usize) -> usize {
+    let gutter_w = gutter_width(file);
+    match view {
+        ViewMode::Split => side::column_width(width, gutter_w),
+        ViewMode::Inline => inline::text_width(width, gutter_w),
+    }
+}
+
+/// The largest scroll offset (in the active view's units) that still shows the
+/// file's last visual line. Scroll is counted in logical units but the body
+/// renders soft-wrapped visual lines, so the naive `units - height` bound leaves
+/// wrapped bottom rows unreachable (acutely in the narrow split columns). This
+/// walks the wrapped heights of the tail until the viewport is full and caps the
+/// scroll there, so the last line is always reachable. Work is bounded by the
+/// viewport: the walk stops once `height` visual lines are accounted for.
+pub fn max_scroll(app: &App, width: usize, height: usize) -> usize {
+    let Some(file) = app.current_file() else {
+        return 0;
+    };
+    let heights = unit_heights(file, app.view, col_width_for(file, app.view, width));
+    // Include tail units until one more would overflow the viewport; the last
+    // unit is always included so something stays on screen even if it is taller
+    // than the viewport on its own.
+    let mut acc = 0;
+    let mut fitted = 0;
+    for &h in heights.iter().rev() {
+        if fitted > 0 && acc + h > height {
+            break;
+        }
+        acc += h;
+        fitted += 1;
+    }
+    heights.len() - fitted
+}
+
+/// The scroll offset `lines` visual lines below `from` (soft-wrap aware), for
+/// page / half-page scrolling. Advancing by logical units instead would overshoot
+/// when rows wrap into several visual lines each — acute in a narrow (e.g.
+/// tmux-split) pane — so a "page" stays a screenful of *visual* lines. Not capped
+/// to the bottom; the caller clamps with [`max_scroll`]. Work is bounded by
+/// `lines` (it stops once that many visual lines are covered).
+pub fn scroll_down(app: &App, width: usize, from: usize, lines: usize) -> usize {
+    let Some(file) = app.current_file() else {
+        return from;
+    };
+    let heights = unit_heights(file, app.view, col_width_for(file, app.view, width));
+    let mut u = from.min(heights.len());
+    let mut acc = 0;
+    while u < heights.len() && acc < lines {
+        acc += heights[u];
+        u += 1;
+    }
+    u
+}
+
+/// The scroll offset `lines` visual lines above `from` (soft-wrap aware) — the
+/// counterpart of [`scroll_down`]. Saturates at the top.
+pub fn scroll_up(app: &App, width: usize, from: usize, lines: usize) -> usize {
+    let Some(file) = app.current_file() else {
+        return from;
+    };
+    let heights = unit_heights(file, app.view, col_width_for(file, app.view, width));
+    let mut u = from.min(heights.len());
+    let mut acc = 0;
+    while u > 0 && acc < lines {
+        u -= 1;
+        acc += heights[u];
+    }
+    u
 }
 
 #[cfg(test)]
@@ -416,6 +547,92 @@ mod tests {
         )]);
         app.view = ViewMode::Inline;
         assert_eq!(lines(&app, 120, 5).len(), 5);
+    }
+
+    #[test]
+    fn split_max_scroll_reaches_the_wrapped_bottom() {
+        // The regression this fixes: when bottom rows wrap in the narrow split
+        // columns, the naive `rows - height` bound leaves the last lines
+        // unreachable. The wrapping-aware max must exceed it and actually reveal
+        // the final row. (Also exercises wrapped()'s empty-side branch via the
+        // added/removed rows.)
+        let long = "y".repeat(120);
+        let rows = vec![
+            DiffRow::added(1, "a"),        // new side only
+            DiffRow::removed(2, "b"),      // old side only
+            DiffRow::context(3, 3, &long), // wraps in the ~33-col split column
+            DiffRow::context(4, 4, "LASTLINE"),
+        ];
+        let mut app = file_with(rows);
+        let (w, h) = (80, 3);
+        let naive = 4usize.saturating_sub(h);
+        assert!(
+            max_scroll(&app, w, h) > naive,
+            "wrapping-aware max must exceed the naive bound"
+        );
+        // Rendering past the max (G sets usize::MAX) reveals the genuine last row.
+        app.scroll = usize::MAX;
+        let text: String = lines(&app, w, h)
+            .iter()
+            .flat_map(|l| l.spans.iter())
+            .map(|s| s.content.as_ref())
+            .collect();
+        assert!(text.contains("LASTLINE"), "last row must be reachable");
+    }
+
+    #[test]
+    fn inline_max_scroll_accounts_for_grouped_wrapped_subs() {
+        // Inline counts sub-lines (grouped removals then additions); each wrapped
+        // sub adds visual lines. Exercises the context arm and both grouped arms.
+        let long = "z".repeat(200);
+        let rows = vec![
+            DiffRow::context(1, 1, "c"),
+            DiffRow::modified(2, 2, &long, &long, vec![], vec![]),
+            DiffRow::added(3, &long),
+            DiffRow::removed(4, &long),
+        ];
+        let mut app = file_with(rows);
+        app.view = ViewMode::Inline;
+        // 5 scroll units (ctx 1 + modified 2 + added 1 + removed 1); the changed
+        // subs each wrap, so the reachable max exceeds the naive `units - height`.
+        let (w, h) = (80, 4);
+        assert!(max_scroll(&app, w, h) > 5usize.saturating_sub(h));
+    }
+
+    #[test]
+    fn paging_counts_visual_lines_not_logical_units() {
+        // Each row wraps to 4 visual lines in the ~33-col split column, so a
+        // "page" of N visual lines must advance ~N/4 rows — not N rows (the old
+        // overshoot that made paging "weird" in a narrow tmux pane).
+        let long = "y".repeat(120);
+        let rows: Vec<DiffRow> = (0..20)
+            .map(|i| DiffRow::context(i + 1, i + 1, &long))
+            .collect();
+        let app = file_with(rows);
+        let w = 80;
+        // 8 visual lines down from the top = 2 wrapped rows.
+        assert_eq!(scroll_down(&app, w, 0, 8), 2);
+        // …and 8 back up returns to the top.
+        assert_eq!(scroll_up(&app, w, 2, 8), 0);
+        // A partial jump (4 lines = 1 row) up from the middle.
+        assert_eq!(scroll_up(&app, w, 10, 4), 9);
+        // A jump past the end stops at the last unit.
+        assert_eq!(scroll_down(&app, w, 18, 100), 20);
+        // No current file: the position is returned unchanged.
+        assert_eq!(scroll_down(&App::new(vec![]), w, 5, 8), 5);
+        assert_eq!(scroll_up(&App::new(vec![]), w, 5, 8), 5);
+    }
+
+    #[test]
+    fn max_scroll_is_zero_when_everything_fits_or_no_file() {
+        // Content shorter than the viewport never scrolls…
+        let app = file_with(vec![
+            DiffRow::context(1, 1, "a"),
+            DiffRow::context(2, 2, "b"),
+        ]);
+        assert_eq!(max_scroll(&app, 80, 10), 0);
+        // …and an empty app has nothing to scroll.
+        assert_eq!(max_scroll(&App::new(vec![]), 80, 10), 0);
     }
 
     #[test]

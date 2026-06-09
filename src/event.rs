@@ -24,6 +24,7 @@ pub fn dispatch(
     apply: &dyn VerdictApply,
     key: KeyEvent,
     body_height: usize,
+    body_width: usize,
 ) -> Result<Outcome> {
     if key.kind == KeyEventKind::Release {
         return Ok(Outcome::Continue);
@@ -34,7 +35,7 @@ pub fn dispatch(
             handle_help(app, key);
             Outcome::Continue
         }
-        Mode::Review => review(app, apply, key, body_height)?,
+        Mode::Review => review(app, apply, key, body_height, body_width)?,
     };
     // Auto-finish: the instant the last pending hunk is decided, end the session
     // so the caller can print the success summary. Only an explicit verdict can
@@ -51,6 +52,7 @@ fn review(
     apply: &dyn VerdictApply,
     key: KeyEvent,
     body_height: usize,
+    body_width: usize,
 ) -> Result<Outcome> {
     // Any key consumes a pending chord; only `d`/`D` re-arm it below.
     let armed = app.armed.take();
@@ -58,15 +60,36 @@ fn review(
     app.flash = None;
     let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
     let half = (body_height / 2).max(1);
+    let page = body_height.max(1);
 
     match key.code {
-        // --- within-file scroll ---
+        // --- within-file scroll (vim-style) ---
         KeyCode::Char('j') | KeyCode::Down => app.scroll += 1,
         KeyCode::Char('k') | KeyCode::Up => app.scroll = app.scroll.saturating_sub(1),
-        KeyCode::Char('d') if ctrl => app.scroll += half,
-        KeyCode::Char(' ') => app.scroll += half,
-        KeyCode::Char('u') if ctrl => app.scroll = app.scroll.saturating_sub(half),
-        KeyCode::Char('b') => app.scroll = app.scroll.saturating_sub(half),
+        // Page / half-page jumps are measured in *visual* lines (soft-wrap aware,
+        // see crate::render::scroll_down/up) so a "page" is one screenful even
+        // when rows wrap in a narrow pane — counting logical units would overshoot.
+        // Full page: F forward (down), B back (up) — capital keys like J/K for
+        // hunks. They avoid tmux's Ctrl-b prefix and need no Fn on a Mac laptop.
+        KeyCode::Char('F') => {
+            app.scroll = crate::render::scroll_down(app, body_width, app.scroll, page)
+        }
+        KeyCode::Char('B') => {
+            app.scroll = crate::render::scroll_up(app, body_width, app.scroll, page)
+        }
+        // Half page: Ctrl-d down, Ctrl-u up (Space / b are unchanged aliases).
+        KeyCode::Char('d') if ctrl => {
+            app.scroll = crate::render::scroll_down(app, body_width, app.scroll, half)
+        }
+        KeyCode::Char(' ') => {
+            app.scroll = crate::render::scroll_down(app, body_width, app.scroll, half)
+        }
+        KeyCode::Char('u') if ctrl => {
+            app.scroll = crate::render::scroll_up(app, body_width, app.scroll, half)
+        }
+        KeyCode::Char('b') => {
+            app.scroll = crate::render::scroll_up(app, body_width, app.scroll, half)
+        }
         KeyCode::Char('g') | KeyCode::Home => app.scroll = 0,
         KeyCode::Char('G') | KeyCode::End => app.scroll = usize::MAX, // clamped below
 
@@ -149,7 +172,13 @@ fn review(
         _ => {}
     }
 
-    app.clamp_scroll(body_height);
+    // Clamp scroll to the content. The maximum is wrapping-aware (see
+    // [`crate::render::max_scroll`]): counting logical units alone would leave
+    // soft-wrapped bottom rows unreachable, most visibly in the narrow split
+    // columns.
+    app.scroll = app
+        .scroll
+        .min(crate::render::max_scroll(app, body_width, body_height));
     Ok(Outcome::Continue)
 }
 
@@ -430,7 +459,7 @@ mod tests {
     }
 
     fn run_key(app: &mut App, k: KeyEvent) -> Outcome {
-        dispatch(app, &FakeApply::new(), k, 20).unwrap()
+        dispatch(app, &FakeApply::new(), k, 20, 120).unwrap()
     }
 
     #[test]
@@ -481,6 +510,20 @@ mod tests {
     }
 
     #[test]
+    fn full_page_keys_scroll_a_whole_screen() {
+        // file 0: 45 rows, body 20 → page 20, max_scroll 25.
+        let mut app = app_two_files();
+        run_key(&mut app, key('F'));
+        assert_eq!(app.scroll, 20); // F: forward one full page
+        run_key(&mut app, key('F'));
+        assert_eq!(app.scroll, 25); // would be 40; clamped to the bottom
+        run_key(&mut app, key('B'));
+        assert_eq!(app.scroll, 5); // B: back one full page (25 − 20)
+        run_key(&mut app, key('B'));
+        assert_eq!(app.scroll, 0); // saturates at the top
+    }
+
+    #[test]
     fn hunk_navigation() {
         let mut app = app_two_files();
         run_key(&mut app, key('J'));
@@ -509,7 +552,7 @@ mod tests {
     fn stage_hunk_verdict_applies_and_advances() {
         let mut app = app_two_files();
         let apply = FakeApply::new();
-        dispatch(&mut app, &apply, key('y'), 20).unwrap();
+        dispatch(&mut app, &apply, key('y'), 20, 120).unwrap();
         assert_eq!(apply.staged(), 1);
         assert_eq!(app.files[0].hunks[0].verdict, Verdict::Staged);
         // Advanced to the next pending hunk (file 0, hunk 1).
@@ -520,7 +563,7 @@ mod tests {
     fn skip_hunk_verdict_advances_without_git() {
         let mut app = app_two_files();
         let apply = FakeApply::new();
-        dispatch(&mut app, &apply, key('n'), 20).unwrap();
+        dispatch(&mut app, &apply, key('n'), 20, 120).unwrap();
         assert_eq!(apply.staged(), 0);
         assert_eq!(app.files[0].hunks[0].verdict, Verdict::Skipped);
         assert_eq!(app.cur_hunk, 1);
@@ -530,7 +573,7 @@ mod tests {
     fn stage_all_remaining_in_file_then_advance_file() {
         let mut app = app_two_files();
         let apply = FakeApply::new();
-        dispatch(&mut app, &apply, key('Y'), 20).unwrap();
+        dispatch(&mut app, &apply, key('Y'), 20, 120).unwrap();
         assert_eq!(apply.staged(), 2); // both hunks of file 0
         assert!(app.files[0]
             .hunks
@@ -543,7 +586,7 @@ mod tests {
     fn skip_all_remaining_in_file_then_advance_file() {
         let mut app = app_two_files();
         let apply = FakeApply::new();
-        dispatch(&mut app, &apply, key('N'), 20).unwrap();
+        dispatch(&mut app, &apply, key('N'), 20, 120).unwrap();
         assert!(app.files[0]
             .hunks
             .iter()
@@ -555,9 +598,9 @@ mod tests {
     fn undo_key_reverses_the_last_stage() {
         let mut app = app_two_files();
         let apply = FakeApply::new();
-        dispatch(&mut app, &apply, key('y'), 20).unwrap(); // stage hunk 0
+        dispatch(&mut app, &apply, key('y'), 20, 120).unwrap(); // stage hunk 0
         assert_eq!(app.files[0].hunks[0].verdict, Verdict::Staged);
-        dispatch(&mut app, &apply, key('u'), 20).unwrap(); // undo it
+        dispatch(&mut app, &apply, key('u'), 20, 120).unwrap(); // undo it
         assert_eq!(*apply.unstaged.borrow(), 1);
         assert_eq!(app.files[0].hunks[0].verdict, Verdict::Pending);
         assert_eq!(app.cur_hunk, 0);
@@ -614,14 +657,14 @@ mod tests {
         let mut app = app_two_files();
         let apply = FakeApply::new();
         // First d arms; mode unchanged.
-        dispatch(&mut app, &apply, key('d'), 20).unwrap();
+        dispatch(&mut app, &apply, key('d'), 20, 120).unwrap();
         assert_eq!(app.armed, Some('d'));
         assert_eq!(app.mode, Mode::Review);
         // Second d → confirm.
-        dispatch(&mut app, &apply, key('d'), 20).unwrap();
+        dispatch(&mut app, &apply, key('d'), 20, 120).unwrap();
         assert_eq!(app.mode, Mode::Confirm(PendingAction::DiscardHunk));
         // y → discard.
-        dispatch(&mut app, &apply, key('y'), 20).unwrap();
+        dispatch(&mut app, &apply, key('y'), 20, 120).unwrap();
         assert_eq!(*apply.discarded_hunks.borrow(), 1);
         assert_eq!(app.files[0].hunks[0].verdict, Verdict::Discarded);
         assert_eq!(app.mode, Mode::Review);
@@ -641,8 +684,8 @@ mod tests {
     fn dd_chord_is_a_no_op_without_a_focused_hunk() {
         let mut app = App::new(vec![]);
         let apply = FakeApply::new();
-        dispatch(&mut app, &apply, key('d'), 20).unwrap();
-        dispatch(&mut app, &apply, key('d'), 20).unwrap();
+        dispatch(&mut app, &apply, key('d'), 20, 120).unwrap();
+        dispatch(&mut app, &apply, key('d'), 20, 120).unwrap();
         assert_eq!(app.mode, Mode::Review); // never entered confirm
     }
 
@@ -650,11 +693,11 @@ mod tests {
     fn capital_dd_chord_discards_the_whole_file() {
         let mut app = app_two_files();
         let apply = FakeApply::new();
-        dispatch(&mut app, &apply, key('D'), 20).unwrap();
+        dispatch(&mut app, &apply, key('D'), 20, 120).unwrap();
         assert_eq!(app.armed, Some('D'));
-        dispatch(&mut app, &apply, key('D'), 20).unwrap();
+        dispatch(&mut app, &apply, key('D'), 20, 120).unwrap();
         assert_eq!(app.mode, Mode::Confirm(PendingAction::DiscardFile));
-        dispatch(&mut app, &apply, key('y'), 20).unwrap();
+        dispatch(&mut app, &apply, key('y'), 20, 120).unwrap();
         assert_eq!(*apply.discarded_files.borrow(), 1);
         assert!(app.files[0]
             .hunks
@@ -668,7 +711,7 @@ mod tests {
         let mut app = app_two_files();
         let apply = FakeApply::new();
         app.mode = Mode::Confirm(PendingAction::DiscardHunk);
-        dispatch(&mut app, &apply, key('n'), 20).unwrap();
+        dispatch(&mut app, &apply, key('n'), 20, 120).unwrap();
         assert_eq!(*apply.discarded_hunks.borrow(), 0);
         assert_eq!(app.mode, Mode::Review);
         assert_eq!(app.files[0].hunks[0].verdict, Verdict::Pending);
@@ -679,14 +722,14 @@ mod tests {
         let mut app = app_two_files();
         let apply = FakeApply::new();
         // Stage hunk 0 (Pending → Staged), cursor advances to hunk 1.
-        dispatch(&mut app, &apply, key('y'), 20).unwrap();
+        dispatch(&mut app, &apply, key('y'), 20, 120).unwrap();
         assert_eq!(app.files[0].hunks[0].verdict, Verdict::Staged);
         // Navigate back to the now-Staged hunk 0 and press y again — no-op.
         app.cur_hunk = 0;
-        dispatch(&mut app, &apply, key('y'), 20).unwrap();
+        dispatch(&mut app, &apply, key('y'), 20, 120).unwrap();
         assert_eq!(apply.staged(), 1); // not re-staged
                                        // n on a decided hunk is likewise a no-op.
-        dispatch(&mut app, &apply, key('n'), 20).unwrap();
+        dispatch(&mut app, &apply, key('n'), 20, 120).unwrap();
         assert_eq!(app.files[0].hunks[0].verdict, Verdict::Staged);
     }
 
@@ -695,8 +738,8 @@ mod tests {
         let mut app = app_two_files();
         app.files[0].hunks[0].verdict = Verdict::Staged;
         let apply = FakeApply::new();
-        dispatch(&mut app, &apply, key('d'), 20).unwrap();
-        dispatch(&mut app, &apply, key('d'), 20).unwrap();
+        dispatch(&mut app, &apply, key('d'), 20, 120).unwrap();
+        dispatch(&mut app, &apply, key('d'), 20, 120).unwrap();
         assert_eq!(app.mode, Mode::Review); // never entered confirm
     }
 
@@ -704,10 +747,10 @@ mod tests {
     fn stage_all_records_per_hunk_undo() {
         let mut app = app_two_files(); // file 0 has 2 hunks
         let apply = FakeApply::new();
-        dispatch(&mut app, &apply, key('Y'), 20).unwrap();
+        dispatch(&mut app, &apply, key('Y'), 20, 120).unwrap();
         assert_eq!(app.undo_stack.len(), 2);
         // Undo reverses them one at a time.
-        dispatch(&mut app, &apply, key('u'), 20).unwrap();
+        dispatch(&mut app, &apply, key('u'), 20, 120).unwrap();
         assert_eq!(*apply.unstaged.borrow(), 1);
         assert_eq!(app.undo_stack.len(), 1);
     }
@@ -716,9 +759,9 @@ mod tests {
     fn skip_all_records_per_hunk_undo() {
         let mut app = app_two_files();
         let apply = FakeApply::new();
-        dispatch(&mut app, &apply, key('N'), 20).unwrap();
+        dispatch(&mut app, &apply, key('N'), 20, 120).unwrap();
         assert_eq!(app.undo_stack.len(), 2);
-        dispatch(&mut app, &apply, key('u'), 20).unwrap();
+        dispatch(&mut app, &apply, key('u'), 20, 120).unwrap();
         // Skip undo has no git effect, just resets the verdict.
         assert_eq!(*apply.unstaged.borrow(), 0);
         assert!(app.files[0]
@@ -732,14 +775,14 @@ mod tests {
         let mut app = app_two_files();
         let apply = FakeApply::new();
         // Stage hunk 0 (records an undo entry for file 0)...
-        dispatch(&mut app, &apply, key('y'), 20).unwrap();
+        dispatch(&mut app, &apply, key('y'), 20, 120).unwrap();
         assert_eq!(app.undo_stack.len(), 1);
         // ...then DD the file: its undo entry must be pruned (checkout reset it).
         app.cur_hunk = 0;
-        dispatch(&mut app, &apply, key('D'), 20).unwrap();
-        dispatch(&mut app, &apply, key('D'), 20).unwrap();
-        dispatch(&mut app, &apply, key('y'), 20).unwrap(); // confirm
-                                                           // The only undo entry referenced file 0, so the stack is now empty.
+        dispatch(&mut app, &apply, key('D'), 20, 120).unwrap();
+        dispatch(&mut app, &apply, key('D'), 20, 120).unwrap();
+        dispatch(&mut app, &apply, key('y'), 20, 120).unwrap(); // confirm
+                                                                // The only undo entry referenced file 0, so the stack is now empty.
         assert!(app.undo_stack.is_empty());
     }
 
@@ -748,7 +791,7 @@ mod tests {
         let mut app = app_two_files();
         // Stage something and record undo, to prove refresh resets state.
         let apply_stage = FakeApply::new();
-        dispatch(&mut app, &apply_stage, key('y'), 20).unwrap();
+        dispatch(&mut app, &apply_stage, key('y'), 20, 120).unwrap();
         assert!(!app.undo_stack.is_empty());
 
         // Refresh to a single clean file.
@@ -761,7 +804,7 @@ mod tests {
             resnapshot_to: vec![fresh],
             ..FakeApply::new()
         };
-        dispatch(&mut app, &apply, key('r'), 20).unwrap();
+        dispatch(&mut app, &apply, key('r'), 20, 120).unwrap();
         assert_eq!(app.files.len(), 1);
         assert_eq!(app.files[0].path.to_str(), Some("fresh.txt"));
         assert!(app.undo_stack.is_empty());
@@ -772,7 +815,7 @@ mod tests {
     fn refresh_to_a_clean_tree_yields_an_empty_app() {
         let mut app = app_two_files();
         let apply = FakeApply::new(); // resnapshot_to is empty
-        dispatch(&mut app, &apply, key('r'), 20).unwrap();
+        dispatch(&mut app, &apply, key('r'), 20, 120).unwrap();
         assert!(app.files.is_empty());
     }
 
@@ -796,7 +839,7 @@ mod tests {
         let mut app = app_one_hunk();
         let apply = FakeApply::new();
         assert_eq!(
-            dispatch(&mut app, &apply, key('y'), 20).unwrap(),
+            dispatch(&mut app, &apply, key('y'), 20, 120).unwrap(),
             Outcome::Quit
         );
         assert!(app.all_reviewed());
@@ -807,11 +850,11 @@ mod tests {
         // The same auto-finish must fire from the confirm path, not just review.
         let mut app = app_one_hunk();
         let apply = FakeApply::new();
-        dispatch(&mut app, &apply, key('d'), 20).unwrap();
-        dispatch(&mut app, &apply, key('d'), 20).unwrap();
+        dispatch(&mut app, &apply, key('d'), 20, 120).unwrap();
+        dispatch(&mut app, &apply, key('d'), 20, 120).unwrap();
         assert_eq!(app.mode, Mode::Confirm(PendingAction::DiscardHunk));
         assert_eq!(
-            dispatch(&mut app, &apply, key('y'), 20).unwrap(),
+            dispatch(&mut app, &apply, key('y'), 20, 120).unwrap(),
             Outcome::Quit
         );
     }
@@ -822,7 +865,7 @@ mod tests {
         let mut app = app_two_files(); // three hunks
         let apply = FakeApply::new();
         assert_eq!(
-            dispatch(&mut app, &apply, key('y'), 20).unwrap(),
+            dispatch(&mut app, &apply, key('y'), 20, 120).unwrap(),
             Outcome::Continue
         );
         assert!(!app.all_reviewed());
@@ -869,10 +912,10 @@ mod tests {
         let mut app = App::new(vec![]);
         let apply = FakeApply::new();
         // Exercises the empty-path guards in every verdict helper.
-        dispatch(&mut app, &apply, key('y'), 20).unwrap();
-        dispatch(&mut app, &apply, key('n'), 20).unwrap();
-        dispatch(&mut app, &apply, key('Y'), 20).unwrap();
-        dispatch(&mut app, &apply, key('N'), 20).unwrap();
+        dispatch(&mut app, &apply, key('y'), 20, 120).unwrap();
+        dispatch(&mut app, &apply, key('n'), 20, 120).unwrap();
+        dispatch(&mut app, &apply, key('Y'), 20, 120).unwrap();
+        dispatch(&mut app, &apply, key('N'), 20, 120).unwrap();
         assert_eq!(apply.staged(), 0);
     }
 
@@ -880,7 +923,7 @@ mod tests {
     fn verdict_on_file_with_no_hunks_is_a_no_op() {
         let mut app = App::new(vec![FileEntry::new("e.txt", FileStatus::Untracked, vec![])]);
         let apply = FakeApply::new();
-        dispatch(&mut app, &apply, key('y'), 20).unwrap();
+        dispatch(&mut app, &apply, key('y'), 20, 120).unwrap();
         assert_eq!(apply.staged(), 0);
     }
 
@@ -888,7 +931,7 @@ mod tests {
     fn stage_error_propagates() {
         let mut app = app_two_files();
         let apply = FakeApply::failing();
-        let err = dispatch(&mut app, &apply, key('y'), 20).unwrap_err();
+        let err = dispatch(&mut app, &apply, key('y'), 20, 120).unwrap_err();
         assert_eq!(err.to_string(), "stage failed");
     }
 
