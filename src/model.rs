@@ -284,31 +284,69 @@ pub enum Mode {
     Help,
 }
 
-/// How a diff is laid out: `Split` is the default side-by-side view (old left,
-/// new right); `Inline` is a unified, single-column view (`-`/`+` stacked).
-/// Deserialises from the config file's `view = "…"` (lowercase names).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
-#[serde(rename_all = "lowercase")]
+/// How a diff is *laid out* on screen: `Split` is the side-by-side view (old
+/// left, new right); `Inline` is a unified, single-column view (`-`/`+`
+/// stacked). This is the effective/resolved layout — the user's preference is
+/// [`ViewPref`], which `Auto` resolves to one of these from the terminal width.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ViewMode {
-    #[default]
     Split,
     Inline,
 }
 
 impl ViewMode {
-    /// The other view — flips split↔inline for the `t` toggle.
-    pub fn toggled(self) -> ViewMode {
+    /// A short label for the header/status line.
+    pub fn label(self) -> &'static str {
         match self {
-            ViewMode::Split => ViewMode::Inline,
-            ViewMode::Inline => ViewMode::Split,
+            ViewMode::Split => "split",
+            ViewMode::Inline => "inline",
+        }
+    }
+}
+
+/// Terminal width (columns) at and above which [`ViewPref::Auto`] chooses the
+/// side-by-side split layout; below it, the unified inline layout. Matches the
+/// ">=120 columns recommended for split" guidance.
+pub const SPLIT_MIN_WIDTH: usize = 120;
+
+/// The user's configured view *preference* (config `view = "…"`, and the `t`
+/// key). `Auto` adapts the layout to the current terminal/pane width; `Split`
+/// and `Inline` pin it. Resolved to a concrete [`ViewMode`] per frame.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ViewPref {
+    #[default]
+    Auto,
+    Split,
+    Inline,
+}
+
+impl ViewPref {
+    /// The layout this preference yields for a body `width` columns wide.
+    pub fn resolve(self, width: usize) -> ViewMode {
+        match self {
+            ViewPref::Auto if width >= SPLIT_MIN_WIDTH => ViewMode::Split,
+            ViewPref::Auto => ViewMode::Inline,
+            ViewPref::Split => ViewMode::Split,
+            ViewPref::Inline => ViewMode::Inline,
+        }
+    }
+
+    /// The next preference for the `t` key: Auto → Split → Inline → Auto.
+    pub fn cycle(self) -> ViewPref {
+        match self {
+            ViewPref::Auto => ViewPref::Split,
+            ViewPref::Split => ViewPref::Inline,
+            ViewPref::Inline => ViewPref::Auto,
         }
     }
 
     /// A short label for the header/status line.
     pub fn label(self) -> &'static str {
         match self {
-            ViewMode::Split => "split",
-            ViewMode::Inline => "inline",
+            ViewPref::Auto => "auto",
+            ViewPref::Split => "split",
+            ViewPref::Inline => "inline",
         }
     }
 }
@@ -354,8 +392,13 @@ pub struct App {
     /// Top visible flattened-row within the current file.
     pub scroll: usize,
     pub mode: Mode,
-    /// Split (side-by-side) or inline (unified) diff layout.
+    /// The effective layout (split or inline), resolved each frame from
+    /// [`App::view_pref`] and the body width. Read by the renderer and the
+    /// scroll/navigation logic.
     pub view: ViewMode,
+    /// The user's view preference (config `view`, cycled by the `t` key). `Auto`
+    /// adapts `view` to the terminal width; `Split`/`Inline` pin it.
+    pub view_pref: ViewPref,
     /// Active colour scheme, read by the renderer. Defaults to the original
     /// palette; [`App::apply_config`] swaps it for the configured theme.
     pub palette: Palette,
@@ -383,7 +426,10 @@ impl App {
             cur_hunk: 0,
             scroll: 0,
             mode: Mode::Review,
+            // `view` is a placeholder until the loop resolves it from `view_pref`
+            // and the body width before the first render.
             view: ViewMode::Split,
+            view_pref: ViewPref::Auto,
             palette: Palette::default(),
             theme: Theme::Default,
             undo_stack: Vec::new(),
@@ -393,17 +439,25 @@ impl App {
         }
     }
 
-    /// Apply user configuration: select the starting view and colour scheme.
-    /// The `t` toggle still flips the view at runtime afterwards.
+    /// Apply user configuration: the view preference and colour scheme. The
+    /// effective `view` is resolved from `view_pref` by [`App::resolve_view`].
     pub fn apply_config(&mut self, config: &Config) {
-        self.view = config.view;
+        self.view_pref = config.view;
         self.theme = config.theme;
         self.palette = config.theme.palette();
     }
 
-    /// Flip between split and inline diff layouts (the `t` toggle).
-    pub fn toggle_view(&mut self) {
-        self.view = self.view.toggled();
+    /// Resolve the effective `view` from the preference and current body
+    /// `width`. Called each frame so an `Auto` preference follows pane resizes.
+    pub fn resolve_view(&mut self, width: usize) {
+        self.view = self.view_pref.resolve(width);
+    }
+
+    /// Advance the view preference (the `t` key: Auto → Split → Inline → Auto)
+    /// and re-resolve the effective layout for the current body `width`.
+    pub fn cycle_view(&mut self, width: usize) {
+        self.view_pref = self.view_pref.cycle();
+        self.resolve_view(width);
     }
 
     /// The currently focused file, if any (`None` only for an empty app).
@@ -839,45 +893,73 @@ mod tests {
     }
 
     #[test]
-    fn view_mode_starts_split_and_toggles() {
-        let mut app = App::new(vec![sample_file()]);
-        assert_eq!(app.view, ViewMode::Split);
-        app.toggle_view();
-        assert_eq!(app.view, ViewMode::Inline);
-        app.toggle_view();
-        assert_eq!(app.view, ViewMode::Split);
-        // The pure helper mirrors the in-place toggle.
-        assert_eq!(ViewMode::Split.toggled(), ViewMode::Inline);
-        assert_eq!(ViewMode::Inline.toggled(), ViewMode::Split);
-        // Labels for the status line.
+    fn view_pref_resolves_cycles_and_labels() {
+        // Auto adapts to width (split when wide, inline when narrow); the others
+        // pin a layout regardless of width.
+        assert_eq!(ViewPref::Auto.resolve(SPLIT_MIN_WIDTH), ViewMode::Split);
+        assert_eq!(
+            ViewPref::Auto.resolve(SPLIT_MIN_WIDTH - 1),
+            ViewMode::Inline
+        );
+        assert_eq!(ViewPref::Split.resolve(1), ViewMode::Split);
+        assert_eq!(ViewPref::Inline.resolve(9999), ViewMode::Inline);
+        // The `t` cycle: Auto → Split → Inline → Auto.
+        assert_eq!(ViewPref::Auto.cycle(), ViewPref::Split);
+        assert_eq!(ViewPref::Split.cycle(), ViewPref::Inline);
+        assert_eq!(ViewPref::Inline.cycle(), ViewPref::Auto);
+        // Labels.
+        assert_eq!(ViewPref::Auto.label(), "auto");
+        assert_eq!(ViewPref::Split.label(), "split");
+        assert_eq!(ViewPref::Inline.label(), "inline");
         assert_eq!(ViewMode::Split.label(), "split");
         assert_eq!(ViewMode::Inline.label(), "inline");
         assert_ne!(ViewMode::Split, ViewMode::Inline);
-        assert!(!format!("{:?}", ViewMode::Inline).is_empty());
+        assert!(!format!("{:?}", ViewPref::Auto).is_empty());
     }
 
     #[test]
-    fn apply_config_sets_view_and_palette() {
+    fn cycle_view_and_resolve_view_track_width() {
+        let mut app = App::new(vec![sample_file()]); // default pref Auto
+        assert_eq!(app.view_pref, ViewPref::Auto);
+        // Auto resolves to split on a wide body, inline on a narrow one.
+        app.resolve_view(140);
+        assert_eq!(app.view, ViewMode::Split);
+        app.resolve_view(80);
+        assert_eq!(app.view, ViewMode::Inline);
+        // `t` cycles the preference and re-resolves immediately for the width.
+        app.cycle_view(80); // Auto → Split (pinned, ignores width)
+        assert_eq!(app.view_pref, ViewPref::Split);
+        assert_eq!(app.view, ViewMode::Split);
+        app.cycle_view(80); // Split → Inline
+        assert_eq!(app.view_pref, ViewPref::Inline);
+        assert_eq!(app.view, ViewMode::Inline);
+        app.cycle_view(140); // Inline → Auto, re-resolves to split at 140
+        assert_eq!(app.view_pref, ViewPref::Auto);
+        assert_eq!(app.view, ViewMode::Split);
+    }
+
+    #[test]
+    fn apply_config_sets_pref_theme_and_palette() {
         use crate::config::Config;
         use crate::theme::{Palette, Theme};
 
         let mut app = App::new(vec![sample_file()]);
         // Defaults before any config is applied.
-        assert_eq!(app.view, ViewMode::Split);
+        assert_eq!(app.view_pref, ViewPref::Auto);
         assert_eq!(app.theme, Theme::Default);
         assert_eq!(app.palette, Palette::default());
 
         app.apply_config(&Config {
             theme: Theme::Noir,
-            view: ViewMode::Inline,
+            view: ViewPref::Inline,
         });
-        assert_eq!(app.view, ViewMode::Inline);
+        assert_eq!(app.view_pref, ViewPref::Inline);
         assert_eq!(app.theme, Theme::Noir);
         assert_eq!(app.palette, Palette::noir());
 
-        // An all-defaults config restores the original view, theme, and palette.
+        // An all-defaults config restores the default pref, theme, and palette.
         app.apply_config(&Config::default());
-        assert_eq!(app.view, ViewMode::Split);
+        assert_eq!(app.view_pref, ViewPref::Auto);
         assert_eq!(app.theme, Theme::Default);
         assert_eq!(app.palette, Palette::default());
     }

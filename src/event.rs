@@ -159,8 +159,9 @@ fn review(
             }
         }
 
-        // --- view toggle ---
-        KeyCode::Char('t') => app.toggle_view(),
+        // --- view: cycle Auto → Split → Inline → Auto (resolves to the layout
+        //     for the current width) ---
+        KeyCode::Char('t') => app.cycle_view(body_width),
 
         // --- copy current file + hunk to the clipboard ---
         KeyCode::Char('c') => copy_current_hunk(app),
@@ -872,13 +873,20 @@ mod tests {
     }
 
     #[test]
-    fn view_toggle_key_flips_split_and_inline() {
-        use crate::model::ViewMode;
+    fn view_key_cycles_the_preference() {
+        use crate::model::{ViewMode, ViewPref};
+        // run_key dispatches with body_width 120 (== SPLIT_MIN_WIDTH), so Auto
+        // resolves to the split layout.
         let mut app = app_two_files();
+        assert_eq!(app.view_pref, ViewPref::Auto);
+        run_key(&mut app, key('t')); // Auto → Split
+        assert_eq!(app.view_pref, ViewPref::Split);
         assert_eq!(app.view, ViewMode::Split);
-        run_key(&mut app, key('t'));
+        run_key(&mut app, key('t')); // Split → Inline
+        assert_eq!(app.view_pref, ViewPref::Inline);
         assert_eq!(app.view, ViewMode::Inline);
-        run_key(&mut app, key('t'));
+        run_key(&mut app, key('t')); // Inline → Auto (→ split at this width)
+        assert_eq!(app.view_pref, ViewPref::Auto);
         assert_eq!(app.view, ViewMode::Split);
     }
 

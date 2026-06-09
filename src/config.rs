@@ -3,7 +3,7 @@
 //!
 //! The file lives at `~/.hawkshaw/config.toml` by default and may be pointed
 //! elsewhere with `--config <path>`. It selects the colour [`Theme`] and the
-//! starting [`ViewMode`]; both keys are optional and fall back to the original
+//! view [`ViewPref`]; both keys are optional and fall back to the original
 //! defaults. Parsing and loading live in the library (not the coverage-excluded
 //! binary) so they are unit-testable.
 
@@ -12,19 +12,19 @@ use std::path::{Path, PathBuf};
 use anyhow::{bail, Context, Result};
 use serde::Deserialize;
 
-use crate::model::ViewMode;
+use crate::model::ViewPref;
 use crate::theme::Theme;
 
 /// The deserialised config file. Missing keys take their type default
-/// (`theme = "default"`, `view = "split"`); unknown keys are rejected so a
+/// (`theme = "default"`, `view = "auto"`); unknown keys are rejected so a
 /// typo such as `screen = …` fails loudly rather than being silently ignored.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Config {
     /// Active colour scheme.
     pub theme: Theme,
-    /// Diff layout the app starts in.
-    pub view: ViewMode,
+    /// View preference: `auto` (pick from terminal width), `split`, or `inline`.
+    pub view: ViewPref,
 }
 
 /// `<home>/.hawkshaw/config.toml`.
@@ -117,7 +117,7 @@ mod tests {
         let f = write_config("theme = \"noir\"\nview = \"inline\"\n");
         let cfg = load(Some(f.path())).unwrap();
         assert_eq!(cfg.theme, Theme::Noir);
-        assert_eq!(cfg.view, ViewMode::Inline);
+        assert_eq!(cfg.view, ViewPref::Inline);
     }
 
     #[test]
@@ -125,7 +125,7 @@ mod tests {
         let f = write_config("theme = \"minimal\"\n");
         let cfg = load(Some(f.path())).unwrap();
         assert_eq!(cfg.theme, Theme::Minimal);
-        assert_eq!(cfg.view, ViewMode::Split); // defaulted
+        assert_eq!(cfg.view, ViewPref::Auto); // defaulted
     }
 
     #[test]

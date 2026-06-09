@@ -54,17 +54,23 @@ impl CellTint {
     /// Off-cursor it keeps the plain green-on-default text of the wider diff,
     /// still emphasising its changed characters.
     ///
-    /// Under a `flat` palette (the `minimal` theme) there are no bands or patches
-    /// at all: just the added text colour. Focus is shown by the cursor bar and
-    /// intra-line changes by bold (applied in [`char_style`]).
+    /// Under a `flat` palette (the `minimal` theme) there are no bands or patches:
+    /// just coloured text. The focused hunk reads as the brighter `added_emphasis`
+    /// shade with bold + underline on its changed chars (the `emphasis` marker,
+    /// applied in [`char_style`]); a non-focused hunk is the dimmer `added` shade,
+    /// flat. Focus is reinforced by the cursor bar.
     pub fn added(on_cursor: bool, palette: &Palette) -> CellTint {
         if palette.flat {
             return CellTint {
-                fg: Some(palette.added),
+                fg: Some(if on_cursor {
+                    palette.added_emphasis
+                } else {
+                    palette.added
+                }),
                 bg: None,
                 gutter_bg: None,
                 gutter_fg: None,
-                emphasis: None,
+                emphasis: on_cursor.then_some(palette.added_emphasis),
             };
         }
         if on_cursor {
@@ -90,11 +96,15 @@ impl CellTint {
     pub fn removed(on_cursor: bool, palette: &Palette) -> CellTint {
         if palette.flat {
             return CellTint {
-                fg: Some(palette.removed),
+                fg: Some(if on_cursor {
+                    palette.removed_emphasis
+                } else {
+                    palette.removed
+                }),
                 bg: None,
                 gutter_bg: None,
                 gutter_fg: None,
-                emphasis: None,
+                emphasis: on_cursor.then_some(palette.removed_emphasis),
             };
         }
         if on_cursor {
@@ -207,13 +217,16 @@ fn char_style(
     palette: &Palette,
 ) -> Style {
     let emphasized = in_span(i, emphasis);
-    // The intra-line change is normally marked by a darker background patch (the
-    // column's emphasis colour) under neutral text — not a foreground colour or
-    // underline. A `flat` palette has no patch, so the change is bolded instead
-    // (handled below, after the text colour is chosen).
+    // Intra-line emphasis is shown only on the *focused* hunk (the one being
+    // decided), as a background patch in the emphasis colour under light text. A
+    // non-focused hunk carries no per-character emphasis — the whole line is one
+    // flat green/red, since the exact changed chars there are low-value noise.
+    // (A `flat` palette has no patch and uses bold + underline instead, below.)
     if emphasized && !palette.flat {
-        if let Some(patch) = tint.emphasis {
-            return Style::default().fg(palette.highlight_fg).bg(patch);
+        if let Some(accent) = tint.emphasis {
+            if tint.bg.is_some() {
+                return Style::default().fg(palette.highlight_fg).bg(accent);
+            }
         }
     }
     let syntax = colors.get(i).copied().flatten();
@@ -240,8 +253,9 @@ fn char_style(
         style = style.bg(bg);
     }
     // Flat themes mark the changed characters with underline + bold in place of
-    // an emphasis patch.
-    if emphasized && palette.flat {
+    // an emphasis patch — but only on the focused hunk (where `emphasis` is set),
+    // so a non-focused hunk stays one flat colour.
+    if emphasized && palette.flat && tint.emphasis.is_some() {
         style = style.add_modifier(Modifier::BOLD | Modifier::UNDERLINED);
     }
     style
@@ -372,11 +386,12 @@ mod tests {
     }
 
     #[test]
-    fn emphasis_marks_the_change_with_a_background_patch() {
+    fn nonfocused_change_is_one_flat_colour_with_no_emphasis() {
         let pal = Palette::default();
         let hl = Highlighter::new();
-        // The "b" is the changed character: it gets a darker background patch in
-        // the added-emphasis colour, neutral text, and no bold/underline.
+        // On a NON-focused added line the changed char ("b") is NOT singled out:
+        // every char is the same plain added colour, no patch, no bold/underline —
+        // so the whole run even collapses into a single span.
         let added = cell_lines(
             "abc",
             CellTint::added(false, &pal),
@@ -386,26 +401,24 @@ mod tests {
             8,
             &pal,
         );
-        let b = added[0]
+        let textual: Vec<_> = added[0]
             .iter()
-            .find(|s| s.content.as_ref() == "b")
-            .expect("changed char sits in its own span");
-        assert_eq!(b.style.bg, Some(theme::ADDED_EMPHASIS));
-        assert_eq!(b.style.fg, Some(theme::HIGHLIGHT_FG));
-        assert!(!b.style.add_modifier.contains(Modifier::UNDERLINED));
-        assert!(!b.style.add_modifier.contains(Modifier::BOLD));
-        // Surrounding (unchanged) characters keep the plain added text colour and
-        // carry no patch.
-        let a = added[0].iter().find(|s| s.content.as_ref() == "a").unwrap();
-        assert_eq!(a.style.fg, Some(theme::ADDED));
-        assert_eq!(a.style.bg, None);
+            .filter(|s| !s.content.trim().is_empty())
+            .collect();
+        assert_eq!(textual.len(), 1, "uniform style → one span");
+        assert_eq!(textual[0].content.as_ref(), "abc");
+        assert_eq!(textual[0].style.fg, Some(theme::ADDED));
+        assert_eq!(textual[0].style.bg, None);
+        assert!(!textual[0].style.add_modifier.contains(Modifier::UNDERLINED));
+        assert!(!textual[0].style.add_modifier.contains(Modifier::BOLD));
     }
 
     #[test]
-    fn emphasis_patch_overrides_the_band_and_works_off_cursor() {
+    fn emphasis_shows_only_on_the_focused_band() {
         let pal = Palette::default();
         let hl = Highlighter::new();
-        // Removed side: the patch is the removed-emphasis colour.
+        // Non-focused removed side: every char is the plain removed colour —
+        // no emphasis, no background.
         let removed = cell_lines(
             "abc",
             CellTint::removed(false, &pal),
@@ -415,11 +428,13 @@ mod tests {
             8,
             &pal,
         );
-        let b = removed[0]
+        let textual: Vec<_> = removed[0]
             .iter()
-            .find(|s| s.content.as_ref() == "b")
-            .unwrap();
-        assert_eq!(b.style.bg, Some(theme::REMOVED_EMPHASIS));
+            .filter(|s| !s.content.trim().is_empty())
+            .collect();
+        assert!(textual
+            .iter()
+            .all(|s| s.style.fg == Some(theme::REMOVED) && s.style.bg.is_none()));
 
         // In the focused band the patch replaces the band background under the
         // changed char, while neighbouring chars keep the band.
@@ -620,48 +635,50 @@ mod tests {
     }
 
     #[test]
-    fn flat_palette_drops_bands_and_bolds_the_change() {
-        // The minimal (flat) theme paints no backgrounds: changed cells carry the
-        // diff text colour with no band/gutter/emphasis fill, and the intra-line
-        // change is bolded instead of patched.
+    fn flat_palette_differentiates_focused_and_unfocused_hunks() {
+        // The minimal (flat) theme paints no backgrounds. It still distinguishes
+        // the focused hunk: brighter text with bold + underline on the changed
+        // chars; a non-focused hunk is the dimmer shade, flat.
         let pal = Palette::minimal();
         assert!(pal.flat);
-
-        // Constructors collapse to text-only on both sides, even on the cursor.
-        let add = CellTint::added(true, &pal);
-        assert_eq!(add.fg, Some(pal.added));
-        assert_eq!(
-            (add.bg, add.gutter_bg, add.gutter_fg, add.emphasis),
-            (None, None, None, None)
-        );
-        let rem = CellTint::removed(true, &pal);
-        assert_eq!(rem.fg, Some(pal.removed));
-        assert_eq!(
-            (rem.bg, rem.gutter_bg, rem.gutter_fg, rem.emphasis),
-            (None, None, None, None)
-        );
-
-        // Rendering a changed line: no span has a background; the changed char
-        // "b" is bold and keeps the added colour, its neighbour is neither.
         let hl = Highlighter::new();
-        let lines = cell_lines(
-            "abc",
-            CellTint::added(false, &pal),
-            &[ModelSpan::new(1, 2)],
-            &hl,
-            "rs",
-            8,
-            &pal,
-        );
+
+        // Focused: the brighter shade, emphasis marker set, no backgrounds.
+        let foc = CellTint::added(true, &pal);
+        assert_eq!(foc.fg, Some(pal.added_emphasis));
+        assert_eq!((foc.bg, foc.gutter_bg, foc.gutter_fg), (None, None, None));
+        assert!(foc.emphasis.is_some());
+        // (removed side mirrors it.)
+        let foc_rem = CellTint::removed(true, &pal);
+        assert_eq!(foc_rem.fg, Some(pal.removed_emphasis));
+        assert!(foc_rem.emphasis.is_some());
+
+        let lines = cell_lines("abc", foc, &[ModelSpan::new(1, 2)], &hl, "rs", 8, &pal);
         assert!(lines[0].iter().all(|s| s.style.bg.is_none()));
         let b = lines[0].iter().find(|s| s.content.as_ref() == "b").unwrap();
-        assert_eq!(b.style.fg, Some(pal.added));
-        // The change is underlined *and* bold; the neighbour is neither.
+        assert_eq!(b.style.fg, Some(pal.added_emphasis));
         assert!(b.style.add_modifier.contains(Modifier::BOLD));
         assert!(b.style.add_modifier.contains(Modifier::UNDERLINED));
         let a = lines[0].iter().find(|s| s.content.as_ref() == "a").unwrap();
         assert!(!a.style.add_modifier.contains(Modifier::BOLD));
-        assert!(!a.style.add_modifier.contains(Modifier::UNDERLINED));
+
+        // Non-focused: dimmer shade, flat — the changed char is NOT singled out,
+        // so the run collapses to one plain span with no bold/underline.
+        let unf = CellTint::removed(false, &pal);
+        assert_eq!(unf.fg, Some(pal.removed));
+        assert_eq!(
+            (unf.bg, unf.gutter_bg, unf.gutter_fg, unf.emphasis),
+            (None, None, None, None)
+        );
+        let lines = cell_lines("abc", unf, &[ModelSpan::new(1, 2)], &hl, "rs", 8, &pal);
+        let textual: Vec<_> = lines[0]
+            .iter()
+            .filter(|s| !s.content.trim().is_empty())
+            .collect();
+        assert_eq!(textual.len(), 1);
+        assert_eq!(textual[0].style.fg, Some(pal.removed));
+        assert!(!textual[0].style.add_modifier.contains(Modifier::BOLD));
+        assert!(!textual[0].style.add_modifier.contains(Modifier::UNDERLINED));
     }
 
     #[test]

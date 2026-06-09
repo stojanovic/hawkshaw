@@ -16,7 +16,7 @@ use ratatui::style::{Modifier, Style};
 use ratatui::widgets::Paragraph;
 use ratatui::Frame;
 
-use crate::model::{App, FileStatus, Mode};
+use crate::model::{App, FileStatus, Mode, ViewPref};
 
 /// Draw a full frame: header, body, footer, and any active modal overlay.
 pub fn render(frame: &mut Frame, app: &App, highlighter: &Highlighter) {
@@ -43,6 +43,11 @@ pub fn render(frame: &mut Frame, app: &App, highlighter: &Highlighter) {
 }
 
 fn draw_header(frame: &mut Frame, area: Rect, app: &App) {
+    // Show the preference; for `auto`, also show which layout it resolved to.
+    let view = match app.view_pref {
+        ViewPref::Auto => format!("auto:{}", app.view.label()),
+        _ => app.view.label().to_string(),
+    };
     let text = match app.current_file() {
         Some(file) => format!(
             " {}  [{}]   file {}/{}   ·   hunk {}/{}   ·   {}",
@@ -52,7 +57,7 @@ fn draw_header(frame: &mut Frame, area: Rect, app: &App) {
             app.files.len(),
             app.cur_hunk + 1,
             file.hunks.len().max(1),
-            app.view.label(),
+            view,
         ),
         None => " hawkshaw - working tree clean".to_string(),
     };
@@ -125,6 +130,22 @@ mod tests {
         assert!(text.contains("modified"));
         assert!(text.contains("file 1/1"));
         assert!(text.contains("hunk 1/1"));
+    }
+
+    #[test]
+    fn header_view_label_reflects_the_preference() {
+        use crate::model::{ViewMode, ViewPref};
+        let mut app = modified_app();
+        // Auto shows "auto:" plus the resolved layout.
+        app.view_pref = ViewPref::Auto;
+        app.view = ViewMode::Split;
+        assert!(buffer_text(&app, 120, 6).contains("auto:split"));
+        // A pinned preference shows just the layout name (no "auto").
+        app.view_pref = ViewPref::Inline;
+        app.view = ViewMode::Inline;
+        let text = buffer_text(&app, 120, 6);
+        assert!(text.contains("inline"));
+        assert!(!text.contains("auto"));
     }
 
     #[test]

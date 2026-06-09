@@ -106,9 +106,11 @@ impl Default for Palette {
 impl Palette {
     /// The `minimal` scheme: high-contrast *text* with no background fills. The
     /// `flat` flag tells the renderer to skip every band and emphasis patch, so
-    /// changed lines are coloured text only (focus → cursor bar, intra-line
-    /// change → bold). The `*_bg`/`*_emphasis` slots are unused under `flat` and
-    /// mirror the foreground colours; the header/overlay chrome is kept.
+    /// changed lines are coloured text only. Focus is shown without a background:
+    /// the **focused** hunk uses the brighter `*_emphasis` shade with bold +
+    /// underline on the changed chars (plus the cursor bar), while a non-focused
+    /// hunk uses the dimmer `added`/`removed` shade, flat. The `*_bg`/`*_gutter`
+    /// slots are unused under `flat`; the header/overlay chrome is kept.
     pub fn minimal() -> Palette {
         Palette {
             flat: true,
@@ -116,17 +118,19 @@ impl Palette {
             gutter: Color::Rgb(150, 150, 150),
             context: Color::Rgb(235, 235, 235),
             comment: Color::Rgb(150, 150, 150),
-            added: Color::Rgb(0, 255, 0),
-            removed: Color::Rgb(255, 90, 90),
-            // Unused under `flat` — kept equal to the foregrounds for sanity.
-            added_bg: Color::Rgb(0, 255, 0),
-            removed_bg: Color::Rgb(255, 90, 90),
-            added_gutter_bg: Color::Rgb(0, 255, 0),
-            added_gutter_fg: Color::Rgb(0, 255, 0),
-            removed_gutter_bg: Color::Rgb(255, 90, 90),
-            removed_gutter_fg: Color::Rgb(255, 90, 90),
-            added_emphasis: Color::Rgb(0, 255, 0),
-            removed_emphasis: Color::Rgb(255, 90, 90),
+            // Non-focused (dim) changed-line text.
+            added: Color::Rgb(0, 150, 0),
+            removed: Color::Rgb(190, 90, 90),
+            // Unused under `flat`.
+            added_bg: Color::Rgb(0, 150, 0),
+            removed_bg: Color::Rgb(190, 90, 90),
+            added_gutter_bg: Color::Rgb(0, 150, 0),
+            added_gutter_fg: Color::Rgb(0, 150, 0),
+            removed_gutter_bg: Color::Rgb(190, 90, 90),
+            removed_gutter_fg: Color::Rgb(190, 90, 90),
+            // Focused (bright) changed-line text.
+            added_emphasis: Color::Rgb(60, 255, 60),
+            removed_emphasis: Color::Rgb(255, 120, 120),
             highlight_fg: Color::Rgb(255, 255, 255),
             header_fg: Color::Black,
             header_bg: Color::Rgb(0, 255, 255),
@@ -177,10 +181,13 @@ pub const CONTEXT: Color = Color::Rgb(255, 255, 255);
 /// emits, so tagging comments with it can never collide with real syntax colours
 /// (it is recoloured to the palette's `comment` slot at render time).
 pub const COMMENT: Color = Color::Indexed(240);
-/// Added lines / the new side of a modified line (off-cursor: text colour).
-pub const ADDED: Color = Color::Rgb(0, 255, 0);
-/// Removed lines / the old side of a modified line (off-cursor: text colour).
-pub const REMOVED: Color = Color::Rgb(255, 0, 0);
+/// Added lines / the new side of a modified line (off-cursor: text colour). A
+/// dark green so non-focused changed lines recede — the focused hunk's band and
+/// the intra-line emphasis are what should draw the eye.
+pub const ADDED: Color = Color::Rgb(0, 110, 0);
+/// Removed lines / the old side of a modified line (off-cursor: text colour) —
+/// the dark-red counterpart of [`ADDED`].
+pub const REMOVED: Color = Color::Rgb(150, 0, 0);
 
 /// Background fill for the *current* hunk's added lines / new side. The focused
 /// hunk is highlighted with a colour band — running across its line-number
@@ -202,12 +209,12 @@ pub const REMOVED_GUTTER_BG: Color = Color::Rgb(128, 0, 0);
 /// Foreground for the line number and `-` sign inside [`REMOVED_GUTTER_BG`] — a
 /// very light red that reads clearly against the darker gutter band.
 pub const REMOVED_GUTTER_FG: Color = Color::Rgb(255, 180, 180);
-/// Background patch marking the intra-line changed characters ("the actual
-/// change") on an added line — a darker green than [`ADDED_BG`], under neutral
-/// text, so the change reads as a highlight rather than coloured/underlined text.
-pub const ADDED_EMPHASIS: Color = Color::Rgb(0, 160, 0);
-/// The removed-side counterpart: a darker red patch under the changed characters.
-pub const REMOVED_EMPHASIS: Color = Color::Rgb(160, 0, 0);
+/// The intra-line change patch for the *focused* added line: a bright-green
+/// background under light text, marking the changed characters. Non-focused
+/// hunks show no per-character emphasis — the whole line is one flat colour.
+pub const ADDED_EMPHASIS: Color = Color::Rgb(0, 190, 0);
+/// The removed-side counterpart: a red patch under the changed characters.
+pub const REMOVED_EMPHASIS: Color = Color::Rgb(200, 0, 0);
 /// Foreground for text sitting on a highlight background — a light neutral that
 /// reads on both the added and removed bands.
 pub const HIGHLIGHT_FG: Color = Color::Rgb(255, 255, 255);

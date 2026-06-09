@@ -32,8 +32,9 @@ hawkshaw
 
 It snapshots the working tree at launch (modified, untracked, and deleted
 files; already-staged files are out of scope), presents the first file
-fullscreen, and applies your verdicts to the index as you make them. A wide
-terminal (**≥ 120 columns**) is recommended for the side-by-side view.
+fullscreen, and applies your verdicts to the index as you make them. By default
+the layout adapts to the terminal width — side-by-side at **≥ 120 columns**, a
+unified inline view below that (configurable; see [Configuration](#configuration)).
 
 Ignored files are skipped exactly as `git status` would skip them — honoring
 not just in-repo `.gitignore` and `.git/info/exclude` but your **global**
@@ -59,7 +60,7 @@ hawkshaw --version
 | `g` / `G`, `Home` / `End` | top / bottom |
 | `J` / `K` | next / previous hunk |
 | `h` / `l`, `←` / `→` | previous / next file |
-| `t` | toggle split / inline (unified) view |
+| `t` | cycle view: auto → split → inline |
 | `y` / `n` | stage / skip the current hunk |
 | `Y` / `N` | stage / skip every remaining hunk in the file |
 | `dd` | discard the current hunk (confirm) |
@@ -85,7 +86,8 @@ with `set-clipboard on`).
   right, changed lines aligned) and a **unified inline** view (`-`/`+` stacked,
   one full-width column for narrower terminals) that shows each changed block
   **part by part** — every removed line, then every added line, the way `git
-  diff` reads — so a reformatted block stays legible. Toggle with `t`.
+  diff` reads — so a reformatted block stays legible. Chosen automatically from
+  the width by default; cycle with `t`.
 - **Focused-hunk highlight**: the hunk you're deciding on is painted as a
   red/green background band (removed/added) — running across its line-number
   gutters and marked with a coloured left border — so the change in play stands
@@ -112,7 +114,7 @@ The file has two optional keys:
 | Key | Values | Default | Meaning |
 |-----|--------|---------|---------|
 | `theme` | `default`, `minimal`, `noir` | `default` | colour scheme |
-| `view` | `split`, `inline` | `split` | diff layout at startup |
+| `view` | `auto`, `split`, `inline` | `auto` | diff layout |
 
 - **`theme`** — `default` is a bright, high-contrast palette with colour bands on
   the focused hunk; `minimal` is high-contrast *text* with no background fills
@@ -121,9 +123,11 @@ The file has two optional keys:
   (monochrome, including
   syntax — the added/removed sides read apart by brightness rather than colour).
   (`high-contrast` is accepted as an alias of `default`.)
-- **`view`** — `split` is the side-by-side layout; `inline` is the unified
-  single-column view. The `t` key still toggles the view at runtime regardless
-  of this setting.
+- **`view`** — `auto` (the default) picks the layout from the terminal/pane
+  width: side-by-side **split** at ≥ 120 columns, unified **inline** below that,
+  and it re-adapts live as you resize (e.g. a tmux split). `split` and `inline`
+  pin a layout. The `t` key cycles the preference at runtime (`auto` → `split` →
+  `inline`).
 
 Both keys are optional; an omitted key falls back to its default, and a missing
 config file is fine — defaults apply throughout. An invalid config (an unknown

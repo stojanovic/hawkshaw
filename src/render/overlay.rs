@@ -15,7 +15,7 @@ const HELP: &[&str] = &[
     "  j / k        scroll line          J / K   prev/next hunk",
     "  F / B        full page            h / l   prev/next file",
     "  Ctrl-d / u   half page            g / G   top / bottom",
-    "  t            split / inline view",
+    "  t            cycle view (auto / split / inline)",
     "",
     "  y / n        stage / skip hunk",
     "  Y / N        stage / skip whole file",

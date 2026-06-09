@@ -69,17 +69,17 @@ USAGE:
 
 CONFIG (~/.hawkshaw/config.toml):
     theme = \"default\"   # default | minimal | noir
-    view  = \"split\"     # split | inline
+    view  = \"auto\"      # auto | split | inline   (auto: split >=120 cols, else inline)
 
 KEYS (also available in-app via ?):
     j/k scroll   J/K hunk   h/l file   g/G top/bottom
     F/B full page   Ctrl-d/u half page
     y/n stage·skip hunk     Y/N whole file     dd/DD discard (confirm)
-    t split/inline view     c copy file+hunk   u undo   r refresh   ? help   q quit
+    t cycle view (auto/split/inline)   c copy file+hunk   u undo   r refresh   ? help   q quit
 
-A wide terminal (>=120 cols) is recommended for the side-by-side view; press
-t for a unified inline view that fits narrower terminals. c copies the current
-file path and hunk (as a diff) to the clipboard for pasting into an assistant.
+By default the view is chosen from the terminal width: side-by-side split at
+>=120 columns, unified inline below that. Press t to cycle auto -> split ->
+inline. c copies the current file path and hunk (as a diff) to the clipboard.
 ";
 
 fn main() -> anyhow::Result<()> {

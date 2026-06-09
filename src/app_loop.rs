@@ -37,12 +37,15 @@ pub fn run<B: Backend, E: EventSource>(
     // Syntax/theme sets are loaded once and reused for every frame.
     let highlighter = Highlighter::for_theme(app.theme);
     loop {
-        terminal.draw(|frame| render(frame, app, &highlighter))?;
         // Body height = total minus the one-line header and footer; width is the
         // full terminal width (the body spans it).
         let size = terminal.size()?;
         let body_height = size.height.saturating_sub(2) as usize;
         let body_width = size.width as usize;
+        // Resolve the effective layout from the preference and current width
+        // before rendering, so an `auto` preference follows pane resizes.
+        app.resolve_view(body_width);
+        terminal.draw(|frame| render(frame, app, &highlighter))?;
         let quit = match events.next_event()? {
             Event::Key(key) => dispatch(app, apply, key, body_height, body_width)? == Outcome::Quit,
             // Resize re-renders on the next iteration; mouse/focus/paste ignored.

@@ -198,9 +198,10 @@ mod tests {
     }
 
     #[test]
-    fn modified_row_emphasises_changed_spans() {
-        // Span (4..5) marks the changed char on each side → that char gets the
-        // emphasis background patch: red on the old side, green on the new.
+    fn modified_row_emphasises_changed_spans_on_the_focused_hunk() {
+        // Span (4..5) marks the changed char on each side. On the *focused* hunk
+        // that char takes the emphasis background patch: red on the old side,
+        // green on the new. (Non-focused hunks carry no per-char emphasis.)
         let row = DiffRow::modified(
             2,
             2,
@@ -209,11 +210,10 @@ mod tests {
             vec![ModelSpan::new(4, 5)],
             vec![ModelSpan::new(4, 5)],
         );
-        let lines = render(row, 60, false);
+        let lines = render(row, 60, true);
         let t = text(&lines[0]);
         assert!(t.contains("val 1 end"));
         assert!(t.contains("val 2 end"));
-        // The changed characters carry the emphasis patch as a background.
         assert!(lines[0]
             .spans
             .iter()
