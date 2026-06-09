@@ -8,6 +8,7 @@
 
 pub mod app_loop;
 pub mod clip;
+pub mod config;
 pub mod diff;
 pub mod event;
 pub mod git;

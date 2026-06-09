@@ -90,6 +90,7 @@ fn visible_lines(
                             highlighter,
                             ext,
                             gutter_w,
+                            &app.palette,
                         ));
                     }
                     unit += 1;
@@ -115,6 +116,7 @@ fn visible_lines(
                                 highlighter,
                                 ext,
                                 gutter_w,
+                                &app.palette,
                             ));
                         }
                         unit += 1;
@@ -142,6 +144,7 @@ fn visible_lines(
                                 ext,
                                 gutter_w,
                                 window,
+                                &app.palette,
                             ));
                         }
                         unit += run_units;

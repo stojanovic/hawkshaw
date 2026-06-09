@@ -7,7 +7,7 @@ use ratatui::widgets::{Block, Borders, Clear, Paragraph};
 use ratatui::Frame;
 
 use crate::model::{FileStatus, PendingAction};
-use crate::theme;
+use crate::theme::Palette;
 
 const HELP: &[&str] = &[
     "hawkshaw — keys",
@@ -26,25 +26,30 @@ const HELP: &[&str] = &[
 ];
 
 /// Draw the centred help overlay.
-pub fn draw_help(frame: &mut Frame) {
+pub fn draw_help(frame: &mut Frame, palette: &Palette) {
     let lines: Vec<Line> = HELP.iter().map(|s| Line::from(*s)).collect();
     let area = centered(frame.area(), 64, (HELP.len() + 2) as u16);
     let block = Block::default()
         .borders(Borders::ALL)
         .title(" help ")
-        .style(Style::default().bg(theme::OVERLAY_BG).fg(theme::HELP_FG));
+        .style(Style::default().bg(palette.overlay_bg).fg(palette.help_fg));
     frame.render_widget(Clear, area);
     frame.render_widget(Paragraph::new(Text::from(lines)).block(block), area);
 }
 
 /// Draw the centred confirm prompt for a pending destructive/quit action.
-pub fn draw_confirm(frame: &mut Frame, action: PendingAction, status: FileStatus) {
+pub fn draw_confirm(
+    frame: &mut Frame,
+    action: PendingAction,
+    status: FileStatus,
+    palette: &Palette,
+) {
     let prompt = confirm_prompt(action, status);
     let area = centered(frame.area(), prompt.len() as u16 + 6, 3);
     let block = Block::default().borders(Borders::ALL).style(
         Style::default()
-            .bg(theme::OVERLAY_BG)
-            .fg(theme::CONFIRM_FG)
+            .bg(palette.overlay_bg)
+            .fg(palette.confirm_fg)
             .add_modifier(Modifier::BOLD),
     );
     frame.render_widget(Clear, area);
@@ -95,7 +100,7 @@ mod tests {
 
     #[test]
     fn help_overlay_lists_keys() {
-        let text = buffer(draw_help);
+        let text = buffer(|f| draw_help(f, &Palette::default()));
         assert!(text.contains("help"));
         assert!(text.contains("stage / skip hunk"));
         assert!(text.contains("undo last verdict"));
@@ -103,7 +108,14 @@ mod tests {
 
     #[test]
     fn confirm_overlay_shows_the_prompt() {
-        let text = buffer(|f| draw_confirm(f, PendingAction::DiscardHunk, FileStatus::Modified));
+        let text = buffer(|f| {
+            draw_confirm(
+                f,
+                PendingAction::DiscardHunk,
+                FileStatus::Modified,
+                &Palette::default(),
+            )
+        });
         assert!(text.contains("Discard this hunk?"));
     }
 

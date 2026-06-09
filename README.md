@@ -88,11 +88,52 @@ with `set-clipboard on`).
 - **Focused-hunk highlight**: the hunk you're deciding on is painted as a
   red/green background band (removed/added) — running across its line-number
   gutters and marked with a coloured left border — so the change in play stands
-  out from the surrounding diff, which stays in restrained text colour.
+  out from the surrounding diff, which stays as plain coloured text. (The
+  `minimal` theme drops the band and relies on the left border alone — see
+  [Configuration](#configuration).)
 - **Intra-line** word-level highlighting of what actually changed.
 - **Syntax highlighting** (`syntect`) and dual old/new line-number gutters.
 - **Viewport virtualization** — only the visible window is ever rendered, so it
   stays snappy on 10k+ line diffs.
+
+## Configuration
+
+hawkshaw reads an optional TOML config file, by default from
+`~/.hawkshaw/config.toml`. Point it elsewhere with `--config`:
+
+```sh
+hawkshaw --config ./review.toml
+hawkshaw --config=./review.toml
+```
+
+The file has two optional keys:
+
+| Key | Values | Default | Meaning |
+|-----|--------|---------|---------|
+| `theme` | `default`, `minimal`, `noir` | `default` | colour scheme |
+| `view` | `split`, `inline` | `split` | diff layout at startup |
+
+- **`theme`** — `default` is a bright, high-contrast palette with colour bands on
+  the focused hunk; `minimal` is high-contrast *text* with no background fills
+  (the focused hunk is marked by the cursor bar, and intra-line changes are
+  underlined and bold); `noir` is a black-and-white, film-noir greyscale look
+  (monochrome, including
+  syntax — the added/removed sides read apart by brightness rather than colour).
+  (`high-contrast` is accepted as an alias of `default`.)
+- **`view`** — `split` is the side-by-side layout; `inline` is the unified
+  single-column view. The `t` key still toggles the view at runtime regardless
+  of this setting.
+
+Both keys are optional; an omitted key falls back to its default, and a missing
+config file is fine — defaults apply throughout. An invalid config (an unknown
+value or malformed TOML) makes hawkshaw exit with a clear error message before
+starting, rather than silently ignoring it.
+
+```toml
+# ~/.hawkshaw/config.toml
+theme = "noir"
+view  = "inline"
+```
 
 ## How it's built
 

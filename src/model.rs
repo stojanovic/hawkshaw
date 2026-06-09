@@ -8,6 +8,11 @@
 
 use std::path::PathBuf;
 
+use serde::Deserialize;
+
+use crate::config::Config;
+use crate::theme::{Palette, Theme};
+
 /// The git status of a file in scope for review. Already-staged files are out
 /// of scope and never represented here (see spec "Scope of files shown").
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -281,8 +286,11 @@ pub enum Mode {
 
 /// How a diff is laid out: `Split` is the default side-by-side view (old left,
 /// new right); `Inline` is a unified, single-column view (`-`/`+` stacked).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Deserialises from the config file's `view = "…"` (lowercase names).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum ViewMode {
+    #[default]
     Split,
     Inline,
 }
@@ -348,6 +356,12 @@ pub struct App {
     pub mode: Mode,
     /// Split (side-by-side) or inline (unified) diff layout.
     pub view: ViewMode,
+    /// Active colour scheme, read by the renderer. Defaults to the original
+    /// palette; [`App::apply_config`] swaps it for the configured theme.
+    pub palette: Palette,
+    /// The selected theme. Carried alongside `palette` (which it resolves to) so
+    /// the syntax highlighter, built separately, can match its colouring to it.
+    pub theme: Theme,
     /// Reversible verdict history (most recent last).
     pub undo_stack: Vec<UndoEntry>,
     /// First key of a pending two-key chord (`d`/`D` for `dd`/`DD`).
@@ -370,11 +384,21 @@ impl App {
             scroll: 0,
             mode: Mode::Review,
             view: ViewMode::Split,
+            palette: Palette::default(),
+            theme: Theme::Default,
             undo_stack: Vec::new(),
             armed: None,
             pending_copy: None,
             flash: None,
         }
+    }
+
+    /// Apply user configuration: select the starting view and colour scheme.
+    /// The `t` toggle still flips the view at runtime afterwards.
+    pub fn apply_config(&mut self, config: &Config) {
+        self.view = config.view;
+        self.theme = config.theme;
+        self.palette = config.theme.palette();
     }
 
     /// Flip between split and inline diff layouts (the `t` toggle).
@@ -862,6 +886,32 @@ mod tests {
         assert_eq!(ViewMode::Inline.label(), "inline");
         assert_ne!(ViewMode::Split, ViewMode::Inline);
         assert!(!format!("{:?}", ViewMode::Inline).is_empty());
+    }
+
+    #[test]
+    fn apply_config_sets_view_and_palette() {
+        use crate::config::Config;
+        use crate::theme::{Palette, Theme};
+
+        let mut app = App::new(vec![sample_file()]);
+        // Defaults before any config is applied.
+        assert_eq!(app.view, ViewMode::Split);
+        assert_eq!(app.theme, Theme::Default);
+        assert_eq!(app.palette, Palette::default());
+
+        app.apply_config(&Config {
+            theme: Theme::Noir,
+            view: ViewMode::Inline,
+        });
+        assert_eq!(app.view, ViewMode::Inline);
+        assert_eq!(app.theme, Theme::Noir);
+        assert_eq!(app.palette, Palette::noir());
+
+        // An all-defaults config restores the original view, theme, and palette.
+        app.apply_config(&Config::default());
+        assert_eq!(app.view, ViewMode::Split);
+        assert_eq!(app.theme, Theme::Default);
+        assert_eq!(app.palette, Palette::default());
     }
 
     #[test]

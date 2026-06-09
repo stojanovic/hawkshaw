@@ -16,7 +16,6 @@ use ratatui::widgets::Paragraph;
 use ratatui::Frame;
 
 use crate::model::{App, FileStatus, Mode};
-use crate::theme;
 
 /// Draw a full frame: header, body, footer, and any active modal overlay.
 pub fn render(frame: &mut Frame, app: &App, highlighter: &Highlighter) {
@@ -31,12 +30,12 @@ pub fn render(frame: &mut Frame, app: &App, highlighter: &Highlighter) {
     draw_footer(frame, chunks[2], app);
 
     match app.mode {
-        Mode::Help => overlay::draw_help(frame),
+        Mode::Help => overlay::draw_help(frame, &app.palette),
         Mode::Confirm(action) => {
             let status = app
                 .current_file()
                 .map_or(FileStatus::Modified, |f| f.status);
-            overlay::draw_confirm(frame, action, status);
+            overlay::draw_confirm(frame, action, status, &app.palette);
         }
         Mode::Review => {}
     }
@@ -57,8 +56,8 @@ fn draw_header(frame: &mut Frame, area: Rect, app: &App) {
         None => " hawkshaw — working tree clean".to_string(),
     };
     let style = Style::default()
-        .fg(theme::HEADER_FG)
-        .bg(theme::HEADER_BG)
+        .fg(app.palette.header_fg)
+        .bg(app.palette.header_bg)
         .add_modifier(Modifier::BOLD);
     frame.render_widget(Paragraph::new(text).style(style), area);
 }
@@ -70,13 +69,13 @@ fn draw_footer(frame: &mut Frame, area: Rect, app: &App) {
         Some(msg) => (
             format!(" {msg}"),
             Style::default()
-                .fg(theme::CONFIRM_FG)
+                .fg(app.palette.confirm_fg)
                 .add_modifier(Modifier::BOLD),
         ),
         None => (
             " j/k scroll · J/K hunk · h/l file · t view · y stage · n skip · dd discard · u undo · c copy · ? help · q quit"
                 .to_string(),
-            Style::default().fg(theme::GUTTER),
+            Style::default().fg(app.palette.gutter),
         ),
     };
     frame.render_widget(Paragraph::new(text).style(style), area);

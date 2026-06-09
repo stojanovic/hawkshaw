@@ -16,7 +16,7 @@ use ratatui::text::{Line, Span};
 use super::cell::{self, CellTint};
 use super::highlight::Highlighter;
 use crate::model::{DiffRow, FlatRow, RowKind, Span as ChangeSpan};
-use crate::theme;
+use crate::theme::Palette;
 
 /// Horizontal overhead: cursor bar (1) + old & new gutters (each `gutter_w`+1) +
 /// the sign column ("- ", "+ ", or "  " → 2).
@@ -53,37 +53,40 @@ fn context_sub(row: &DiffRow) -> Sub<'_> {
 }
 
 /// The removed (`-`) side of a row — used for `Removed` and `Modified` rows.
-fn removed_sub(row: &DiffRow, on_cursor: bool) -> Sub<'_> {
+fn removed_sub<'a>(row: &'a DiffRow, on_cursor: bool, palette: &Palette) -> Sub<'a> {
     Sub {
         sign: '-',
         old_lineno: row.old_lineno,
         new_lineno: None,
         text: row.old_text.as_deref().unwrap_or(""),
-        tint: CellTint::removed(on_cursor),
+        tint: CellTint::removed(on_cursor, palette),
         emphasis: &row.old_spans,
     }
 }
 
 /// The added (`+`) side of a row — used for `Added` and `Modified` rows.
-fn added_sub(row: &DiffRow, on_cursor: bool) -> Sub<'_> {
+fn added_sub<'a>(row: &'a DiffRow, on_cursor: bool, palette: &Palette) -> Sub<'a> {
     Sub {
         sign: '+',
         old_lineno: None,
         new_lineno: row.new_lineno,
         text: row.new_text.as_deref().unwrap_or(""),
-        tint: CellTint::added(on_cursor),
+        tint: CellTint::added(on_cursor, palette),
         emphasis: &row.new_spans,
     }
 }
 
 /// Decompose a single diff row into its inline sub-lines, in display order: a
 /// `Modified` row reads as a removal stacked above an addition.
-fn subs(row: &DiffRow, on_cursor: bool) -> Vec<Sub<'_>> {
+fn subs<'a>(row: &'a DiffRow, on_cursor: bool, palette: &Palette) -> Vec<Sub<'a>> {
     match row.kind {
         RowKind::Context => vec![context_sub(row)],
-        RowKind::Removed => vec![removed_sub(row, on_cursor)],
-        RowKind::Added => vec![added_sub(row, on_cursor)],
-        RowKind::Modified => vec![removed_sub(row, on_cursor), added_sub(row, on_cursor)],
+        RowKind::Removed => vec![removed_sub(row, on_cursor, palette)],
+        RowKind::Added => vec![added_sub(row, on_cursor, palette)],
+        RowKind::Modified => vec![
+            removed_sub(row, on_cursor, palette),
+            added_sub(row, on_cursor, palette),
+        ],
     }
 }
 
@@ -97,9 +100,10 @@ pub fn row_lines(
     highlighter: &Highlighter,
     ext: &str,
     gutter_w: usize,
+    palette: &Palette,
 ) -> Vec<Line<'static>> {
     let mut lines = Vec::new();
-    for sub in subs(fr.row, on_cursor_hunk) {
+    for sub in subs(fr.row, on_cursor_hunk, palette) {
         lines.extend(sub_lines(
             &sub,
             text_w,
@@ -107,6 +111,7 @@ pub fn row_lines(
             highlighter,
             ext,
             gutter_w,
+            palette,
         ));
     }
     lines
@@ -125,6 +130,10 @@ pub struct RunWindow {
 /// Render a contiguous run of changed rows **grouped part by part**: every
 /// removal first, then every addition (the standard unified-diff block), instead
 /// of removal/addition interleaved row by row.
+// The layout invariants (highlighter, ext, gutter width, palette) are threaded
+// positionally like the rest of this module; grouping them into a context type
+// is deferred to a future cleanup.
+#[allow(clippy::too_many_arguments)]
 pub fn run_lines(
     run: &[DiffRow],
     text_w: usize,
@@ -133,16 +142,17 @@ pub fn run_lines(
     ext: &str,
     gutter_w: usize,
     window: RunWindow,
+    palette: &Palette,
 ) -> Vec<Line<'static>> {
     let mut grouped: Vec<Sub<'_>> = Vec::new();
     for row in run {
         if matches!(row.kind, RowKind::Removed | RowKind::Modified) {
-            grouped.push(removed_sub(row, on_cursor_hunk));
+            grouped.push(removed_sub(row, on_cursor_hunk, palette));
         }
     }
     for row in run {
         if matches!(row.kind, RowKind::Added | RowKind::Modified) {
-            grouped.push(added_sub(row, on_cursor_hunk));
+            grouped.push(added_sub(row, on_cursor_hunk, palette));
         }
     }
     let mut lines = Vec::new();
@@ -157,6 +167,7 @@ pub fn run_lines(
             highlighter,
             ext,
             gutter_w,
+            palette,
         ));
     }
     lines
@@ -172,16 +183,25 @@ fn sub_lines(
     highlighter: &Highlighter,
     ext: &str,
     gutter_w: usize,
+    palette: &Palette,
 ) -> Vec<Line<'static>> {
-    let cells = cell::cell_lines(sub.text, sub.tint, sub.emphasis, highlighter, ext, text_w);
-    let gut_style = cell::gutter_band_style(sub.tint.gutter_bg, sub.tint.gutter_fg);
+    let cells = cell::cell_lines(
+        sub.text,
+        sub.tint,
+        sub.emphasis,
+        highlighter,
+        ext,
+        text_w,
+        palette,
+    );
+    let gut_style = cell::gutter_band_style(sub.tint.gutter_bg, sub.tint.gutter_fg, palette);
     let mut lines = Vec::with_capacity(cells.len());
     for (i, cell) in cells.into_iter().enumerate() {
         let first = i == 0;
         // The cursor bar marks only the first visual line of each sub-line; the
         // red/green accent lives on the gutters and the sign, not the bar.
         let bar = if on_cursor_hunk && first { "▌" } else { " " };
-        let mut bar_style = Style::default().fg(theme::CURSOR);
+        let mut bar_style = Style::default().fg(palette.cursor);
         if let Some(bg) = sub.tint.bg {
             bar_style = bar_style.bg(bg);
         }
@@ -202,7 +222,7 @@ fn sub_lines(
             Span::styled(bar.to_string(), bar_style),
             Span::styled(old_gutter, gut_style),
             Span::styled(new_gutter, gut_style),
-            sign_span(sign, sub.tint),
+            sign_span(sign, sub.tint, palette),
         ];
         spans.extend(cell);
         lines.push(Line::from(spans));
@@ -214,8 +234,8 @@ fn sub_lines(
 /// sits on its own darker gutter band, with the light sign foreground;
 /// off-cursor it matches the line's plain text colour with no background; on
 /// context rows it is the neutral gutter colour.
-fn sign_span(sign: char, tint: CellTint) -> Span<'static> {
-    let fg = tint.gutter_fg.or(tint.fg).unwrap_or(theme::GUTTER);
+fn sign_span(sign: char, tint: CellTint, palette: &Palette) -> Span<'static> {
+    let fg = tint.gutter_fg.or(tint.fg).unwrap_or(palette.gutter);
     let mut style = Style::default().fg(fg);
     if let Some(bg) = tint.gutter_bg.or(tint.bg) {
         style = style.bg(bg);
@@ -228,6 +248,7 @@ mod tests {
     use super::*;
     use crate::model::{Hunk, Span as ModelSpan};
     use crate::render::cell::MIN_GUTTER;
+    use crate::theme;
     use ratatui::style::Color;
 
     fn render(row: DiffRow, width: usize, cursor: bool) -> Vec<Line<'static>> {
@@ -236,7 +257,15 @@ mod tests {
             hunk_idx: 0,
             row: &hunk.rows[0],
         };
-        row_lines(&fr, width, cursor, &Highlighter::new(), "rs", MIN_GUTTER)
+        row_lines(
+            &fr,
+            width,
+            cursor,
+            &Highlighter::new(),
+            "rs",
+            MIN_GUTTER,
+            &Palette::default(),
+        )
     }
 
     fn text(line: &Line) -> String {
@@ -351,6 +380,7 @@ mod tests {
                 skip: 0,
                 budget: 100,
             },
+            &Palette::default(),
         );
         let texts: Vec<String> = lines.iter().map(text).collect();
         assert_eq!(texts.len(), 4);
@@ -380,6 +410,7 @@ mod tests {
                 skip: 0,
                 budget: 100,
             },
+            &Palette::default(),
         );
         let texts: Vec<String> = lines.iter().map(text).collect();
         assert!(texts[0].contains("- drop me"));
@@ -405,6 +436,7 @@ mod tests {
             "rs",
             MIN_GUTTER,
             RunWindow { skip: 1, budget: 2 },
+            &Palette::default(),
         );
         let texts: Vec<String> = lines.iter().map(text).collect();
         assert_eq!(texts.len(), 2);
@@ -429,6 +461,7 @@ mod tests {
                 skip: 0,
                 budget: 100,
             },
+            &Palette::default(),
         );
         assert_eq!(lines[0].spans[0].style.fg, Some(theme::CURSOR)); // bar
         assert_eq!(lines[0].spans[1].style.bg, Some(theme::REMOVED_GUTTER_BG));
@@ -452,18 +485,19 @@ mod tests {
 
     #[test]
     fn sign_span_styles_band_text_and_neutral() {
+        let pal = Palette::default();
         // Banded (focused added): "+ " on the darker green gutter band, in the
         // light green sign foreground — distinct from the line band.
-        let s = sign_span('+', CellTint::added(true));
+        let s = sign_span('+', CellTint::added(true, &pal), &pal);
         assert_eq!(s.content.as_ref(), "+ ");
         assert_eq!(s.style.fg, Some(theme::ADDED_GUTTER_FG));
         assert_eq!(s.style.bg, Some(theme::ADDED_GUTTER_BG));
         // Off-cursor added: green text, no background.
-        let s = sign_span('+', CellTint::added(false));
+        let s = sign_span('+', CellTint::added(false, &pal), &pal);
         assert_eq!(s.style.fg, Some(theme::ADDED));
         assert_eq!(s.style.bg, None);
         // Context: neutral gutter colour.
-        let s = sign_span(' ', CellTint::plain());
+        let s = sign_span(' ', CellTint::plain(), &pal);
         assert_eq!(s.style.fg, Some(theme::GUTTER));
     }
 

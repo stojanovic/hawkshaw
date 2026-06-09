@@ -32,25 +32,38 @@ pub struct Highlighter {
     /// The colour the active theme resolves comments to, captured once so we can
     /// recognise comment text and dim it.
     comment_fg: Color,
+    /// When set (only under [`crate::theme::Theme::Noir`]), non-comment text is
+    /// left uncoloured so the renderer falls back to its own greyscale palette,
+    /// keeping the whole tool monochrome.
+    monochrome: bool,
 }
 
 impl Highlighter {
     pub fn new() -> Self {
+        Self::for_theme(crate::theme::Theme::Default)
+    }
+
+    /// Build a highlighter for the active UI theme. All themes share the same
+    /// syntect theme and comment colour; only [`crate::theme::Theme::Noir`]
+    /// suppresses syntax colours (rendering monochrome).
+    pub fn for_theme(theme: crate::theme::Theme) -> Self {
         // `two-face` extends syntect's default pack with languages it ships
         // without — TypeScript/TSX, SCSS, and many others.
         let syntaxes = two_face::syntax::extra_newlines();
-        let theme = ThemeSet::load_defaults().themes["base16-ocean.dark"].clone();
+        let syntect_theme = ThemeSet::load_defaults().themes["base16-ocean.dark"].clone();
         let comment_fg = {
             let scope = Scope::new("comment").expect("\"comment\" is a valid scope");
-            let fg = ThemeHighlighter::new(&theme)
+            let fg = ThemeHighlighter::new(&syntect_theme)
                 .style_for_stack(&[scope])
                 .foreground;
             Color::Rgb(fg.r, fg.g, fg.b)
         };
+        let monochrome = matches!(theme, crate::theme::Theme::Noir);
         Self {
             syntaxes,
-            theme,
+            theme: syntect_theme,
             comment_fg,
+            monochrome,
         }
     }
 
@@ -72,11 +85,13 @@ impl Highlighter {
             let fg = style.foreground;
             let rgb = Color::Rgb(fg.r, fg.g, fg.b);
             let color = if rgb == self.comment_fg {
-                theme::COMMENT
+                Some(theme::COMMENT)
+            } else if self.monochrome {
+                None
             } else {
-                rgb
+                Some(rgb)
             };
-            colors.extend(std::iter::repeat_n(Some(color), piece.chars().count()));
+            colors.extend(std::iter::repeat_n(color, piece.chars().count()));
         }
         colors
     }
@@ -139,6 +154,32 @@ mod tests {
                 "{ext} produced no colours"
             );
         }
+    }
+
+    #[test]
+    fn noir_leaves_code_uncoloured() {
+        let h = Highlighter::for_theme(crate::theme::Theme::Noir);
+        let colors = h.char_colors("rs", "let x = 1;");
+        assert_eq!(colors.len(), "let x = 1;".chars().count());
+        // Monochrome: every non-comment character falls back to the renderer's
+        // own greyscale palette, so no concrete colours are emitted.
+        assert!(colors.iter().all(|c| c.is_none()));
+    }
+
+    #[test]
+    fn noir_still_dims_comments() {
+        let h = Highlighter::for_theme(crate::theme::Theme::Noir);
+        let colors = h.char_colors("rs", "// a comment");
+        // Comments stay dimmed to the comment colour even under noir.
+        assert!(colors.iter().all(|c| *c == Some(theme::COMMENT)));
+    }
+
+    #[test]
+    fn non_noir_themes_keep_syntax_colours() {
+        // Only noir suppresses syntax colours; minimal (like default) keeps them.
+        let h = Highlighter::for_theme(crate::theme::Theme::Minimal);
+        let colors = h.char_colors("rs", "let x = 1;");
+        assert!(colors.iter().any(|c| c.is_some()));
     }
 
     #[test]

@@ -62,9 +62,14 @@ const USAGE: &str = "\
 hawkshaw — review unstaged git changes one hunk at a time
 
 USAGE:
-    hawkshaw            review the current repository's working tree
-    hawkshaw --help     show this help
-    hawkshaw --version  show the version
+    hawkshaw                  review the current repository's working tree
+    hawkshaw --config <path>  read config from <path> (default ~/.hawkshaw/config.toml)
+    hawkshaw --help           show this help
+    hawkshaw --version        show the version
+
+CONFIG (~/.hawkshaw/config.toml):
+    theme = \"default\"   # default | minimal | noir
+    view  = \"split\"     # split | inline
 
 KEYS (also available in-app via ?):
     j/k scroll   J/K hunk   h/l file   g/G top/bottom   Ctrl-d/u half page
@@ -77,15 +82,21 @@ file path and hunk (as a diff) to the clipboard for pasting into an assistant.
 ";
 
 fn main() -> anyhow::Result<()> {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    if args.iter().any(|a| a == "--version" || a == "-V") {
+    let argv: Vec<String> = std::env::args().skip(1).collect();
+    let args = hawkshaw::config::parse_args(&argv)?;
+    if args.version {
         println!("hawkshaw {}", hawkshaw::version());
         return Ok(());
     }
-    if args.iter().any(|a| a == "--help" || a == "-h") {
+    if args.help {
         print!("{USAGE}");
         return Ok(());
     }
+
+    // Load (and validate) the config before touching the terminal, so a bad
+    // theme/view value reports cleanly instead of corrupting the alternate
+    // screen.
+    let config = hawkshaw::config::load(args.config_path.as_deref())?;
 
     let repo = Repo::open(".")?;
     let files = repo.snapshot()?;
@@ -94,6 +105,7 @@ fn main() -> anyhow::Result<()> {
         return Ok(());
     }
     let mut app = App::new(files);
+    app.apply_config(&config);
 
     let mut guard = TerminalGuard::enter(CrosstermControl)?;
     let mut terminal = Terminal::new(CrosstermBackend::new(io::stdout()))?;

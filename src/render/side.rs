@@ -13,7 +13,7 @@ use ratatui::text::{Line, Span};
 use super::cell;
 use super::highlight::Highlighter;
 use crate::model::FlatRow;
-use crate::theme;
+use crate::theme::Palette;
 
 /// Horizontal overhead for a given gutter width: cursor bar (1) + two
 /// `gutter_w`-digit gutters each with a trailing space + " │ " (3).
@@ -35,9 +35,10 @@ pub fn row_lines(
     highlighter: &Highlighter,
     ext: &str,
     gutter_w: usize,
+    palette: &Palette,
 ) -> Vec<Line<'static>> {
     let row = fr.row;
-    let (old_tint, new_tint) = cell::row_tints(row.kind, on_cursor_hunk);
+    let (old_tint, new_tint) = cell::row_tints(row.kind, on_cursor_hunk, palette);
 
     let old_text = row.old_text.as_deref().unwrap_or("");
     let new_text = row.new_text.as_deref().unwrap_or("");
@@ -48,6 +49,7 @@ pub fn row_lines(
         highlighter,
         ext,
         col_width,
+        palette,
     );
     let new_cells = cell::cell_lines(
         new_text,
@@ -56,19 +58,20 @@ pub fn row_lines(
         highlighter,
         ext,
         col_width,
+        palette,
     );
 
     let line_count = old_cells.len().max(new_cells.len());
     // Continuation/filler lines for the shorter column keep that side's band.
-    let old_blank = cell::blank_cell(col_width, old_tint.bg);
-    let new_blank = cell::blank_cell(col_width, new_tint.bg);
+    let old_blank = cell::blank_cell(col_width, old_tint.bg, palette);
+    let new_blank = cell::blank_cell(col_width, new_tint.bg, palette);
     // The focused hunk is marked by a cursor-coloured left bar across the whole
     // hunk; the red/green accent rides on the line-number gutters (and, inline,
     // the sign), not the bar. The bar's background tracks the old column so it
     // sits flush with the (banded) old line.
     let bar_bg = old_tint.bg;
-    let old_gutter_style = cell::gutter_band_style(old_tint.gutter_bg, old_tint.gutter_fg);
-    let new_gutter_style = cell::gutter_band_style(new_tint.gutter_bg, new_tint.gutter_fg);
+    let old_gutter_style = cell::gutter_band_style(old_tint.gutter_bg, old_tint.gutter_fg, palette);
+    let new_gutter_style = cell::gutter_band_style(new_tint.gutter_bg, new_tint.gutter_fg, palette);
     let mut lines = Vec::with_capacity(line_count);
     for i in 0..line_count {
         let first = i == 0;
@@ -83,7 +86,7 @@ pub fn row_lines(
         } else {
             cell::blank_gutter(gutter_w)
         };
-        let mut bar_style = Style::default().fg(theme::CURSOR);
+        let mut bar_style = Style::default().fg(palette.cursor);
         if let Some(bg) = bar_bg {
             bar_style = bar_style.bg(bg);
         }
@@ -98,7 +101,7 @@ pub fn row_lines(
                 .cloned()
                 .unwrap_or_else(|| old_blank.clone()),
         );
-        spans.push(Span::styled(" │ ".to_string(), cell::gutter_style()));
+        spans.push(Span::styled(" │ ".to_string(), cell::gutter_style(palette)));
         spans.push(Span::styled(new_gutter, new_gutter_style));
         spans.extend(
             new_cells
@@ -116,6 +119,7 @@ mod tests {
     use super::*;
     use crate::model::{DiffRow, Hunk, Span as ModelSpan};
     use crate::render::cell::MIN_GUTTER;
+    use crate::theme;
     use ratatui::style::Color;
 
     fn render(row: DiffRow, width: usize, cursor: bool) -> Vec<Line<'static>> {
@@ -128,7 +132,15 @@ mod tests {
             hunk_idx: 0,
             row: &hunk.rows[0],
         };
-        row_lines(&fr, width, cursor, &Highlighter::new(), "rs", gw)
+        row_lines(
+            &fr,
+            width,
+            cursor,
+            &Highlighter::new(),
+            "rs",
+            gw,
+            &Palette::default(),
+        )
     }
 
     fn text(line: &Line) -> String {
@@ -340,7 +352,15 @@ mod tests {
             hunk_idx: 0,
             row: &hunk.rows[0],
         };
-        let lines = row_lines(&fr, 40, false, &Highlighter::new(), "", MIN_GUTTER);
+        let lines = row_lines(
+            &fr,
+            40,
+            false,
+            &Highlighter::new(),
+            "",
+            MIN_GUTTER,
+            &Palette::default(),
+        );
         assert!(text(&lines[0]).contains("plain text"));
     }
 }

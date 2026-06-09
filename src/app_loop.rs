@@ -35,7 +35,7 @@ pub fn run<B: Backend, E: EventSource>(
     clipboard: &mut dyn Clipboard,
 ) -> Result<()> {
     // Syntax/theme sets are loaded once and reused for every frame.
-    let highlighter = Highlighter::new();
+    let highlighter = Highlighter::for_theme(app.theme);
     loop {
         terminal.draw(|frame| render(frame, app, &highlighter))?;
         // Body height = total minus the one-line header and footer.
