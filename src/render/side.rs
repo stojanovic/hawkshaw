@@ -225,12 +225,13 @@ mod tests {
     }
 
     #[test]
-    fn off_cursor_changed_rows_use_text_colour_not_a_band() {
-        // The non-focused hunk keeps the plain coloured-text look (no bg fill).
+    fn off_cursor_changed_rows_keep_dark_bands() {
+        // The non-focused hunk still uses dark add/remove backgrounds so syntax
+        // highlighting remains readable while the diff signal is visible.
         let lines = render(DiffRow::added(3, "fresh"), 40, false);
-        assert!(!has_bg(&lines[0], theme::ADDED_BG));
+        assert!(has_bg(&lines[0], theme::ADDED_BG));
         let lines = render(DiffRow::removed(3, "gone"), 40, false);
-        assert!(!has_bg(&lines[0], theme::REMOVED_BG));
+        assert!(has_bg(&lines[0], theme::REMOVED_BG));
     }
 
     #[test]

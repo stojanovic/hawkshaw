@@ -181,40 +181,38 @@ pub const CONTEXT: Color = Color::Rgb(255, 255, 255);
 /// emits, so tagging comments with it can never collide with real syntax colours
 /// (it is recoloured to the palette's `comment` slot at render time).
 pub const COMMENT: Color = Color::Indexed(240);
-/// Added lines / the new side of a modified line (off-cursor: text colour). A
-/// dark green so non-focused changed lines recede — the focused hunk's band and
-/// the intra-line emphasis are what should draw the eye.
-pub const ADDED: Color = Color::Rgb(0, 110, 0);
-/// Removed lines / the old side of a modified line (off-cursor: text colour) —
-/// the dark-red counterpart of [`ADDED`].
-pub const REMOVED: Color = Color::Rgb(150, 0, 0);
+/// Added-line fallback text when syntax highlighting has no colour for a
+/// character. The default theme normally keeps syntax colours over a dark green
+/// band, so this is intentionally light enough to read on that background.
+pub const ADDED: Color = Color::Rgb(210, 245, 210);
+/// Removed-line fallback text when syntax highlighting has no colour for a
+/// character — the light-red counterpart of [`ADDED`].
+pub const REMOVED: Color = Color::Rgb(245, 210, 210);
 
-/// Background fill for the *current* hunk's added lines / new side. The focused
-/// hunk is highlighted with a colour band — running across its line-number
-/// gutters as well as the text — so the change you are deciding on stands out
-/// from the surrounding diff.
-pub const ADDED_BG: Color = Color::Rgb(0, 80, 0);
-/// Background fill for the current hunk's removed lines / old side.
-pub const REMOVED_BG: Color = Color::Rgb(96, 0, 0);
+/// Background fill for added lines / the new side of a modified line. This is a
+/// very dark green so syntax highlighting remains legible above the diff band.
+pub const ADDED_BG: Color = Color::Rgb(0, 42, 18);
+/// Background fill for removed lines / the old side of a modified line. Kept as
+/// dark as the green band so highlighted code remains readable.
+pub const REMOVED_BG: Color = Color::Rgb(54, 12, 16);
 /// Background of the focused hunk's added-side gutter and `+` sign — a darker
 /// green than [`ADDED_BG`], so the line-number column reads as its own band
 /// beside the line band.
-pub const ADDED_GUTTER_BG: Color = Color::Rgb(0, 128, 0);
+pub const ADDED_GUTTER_BG: Color = Color::Rgb(0, 58, 24);
 /// Foreground for the line number and `+` sign inside [`ADDED_GUTTER_BG`] — a
 /// very light green that reads clearly against the darker gutter band.
 pub const ADDED_GUTTER_FG: Color = Color::Rgb(180, 255, 180);
 /// Background of the focused hunk's removed-side gutter and `-` sign — a darker
 /// red than [`REMOVED_BG`].
-pub const REMOVED_GUTTER_BG: Color = Color::Rgb(128, 0, 0);
+pub const REMOVED_GUTTER_BG: Color = Color::Rgb(70, 16, 20);
 /// Foreground for the line number and `-` sign inside [`REMOVED_GUTTER_BG`] — a
 /// very light red that reads clearly against the darker gutter band.
 pub const REMOVED_GUTTER_FG: Color = Color::Rgb(255, 180, 180);
-/// The intra-line change patch for the *focused* added line: a bright-green
-/// background under light text, marking the changed characters. Non-focused
-/// hunks show no per-character emphasis — the whole line is one flat colour.
-pub const ADDED_EMPHASIS: Color = Color::Rgb(0, 190, 0);
-/// The removed-side counterpart: a red patch under the changed characters.
-pub const REMOVED_EMPHASIS: Color = Color::Rgb(200, 0, 0);
+/// The intra-line change patch for added words: only slightly lighter than the
+/// line band, so it identifies the changed word without overpowering syntax.
+pub const ADDED_EMPHASIS: Color = Color::Rgb(0, 68, 30);
+/// The removed-side counterpart: a slightly lighter dark red patch.
+pub const REMOVED_EMPHASIS: Color = Color::Rgb(82, 22, 26);
 /// Foreground for text sitting on a highlight background — a light neutral that
 /// reads on both the added and removed bands.
 pub const HIGHLIGHT_FG: Color = Color::Rgb(255, 255, 255);
