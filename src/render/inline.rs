@@ -232,7 +232,7 @@ fn sub_lines(
 
 /// The two-cell sign column ("- ", "+ ", "  "). On the focused hunk the sign
 /// sits on its own darker gutter band, with the light sign foreground;
-/// off-cursor it matches the line's plain text colour with no background; on
+/// off-cursor it uses the line band and readable diff sign colour; on
 /// context rows it is the neutral gutter colour.
 fn sign_span(sign: char, tint: CellTint, palette: &Palette) -> Span<'static> {
     let fg = tint.gutter_fg.or(tint.fg).unwrap_or(palette.gutter);
@@ -301,8 +301,8 @@ mod tests {
         let t = text(&lines[0]);
         assert!(t.contains("+ fresh"));
         assert!(t.contains("   5 ")); // new gutter present
-                                      // Off-cursor: green text, no band.
-        assert!(!has_bg(&lines[0], theme::ADDED_BG));
+                                      // Off-cursor: green band remains visible.
+        assert!(has_bg(&lines[0], theme::ADDED_BG));
     }
 
     #[test]
@@ -492,10 +492,10 @@ mod tests {
         assert_eq!(s.content.as_ref(), "+ ");
         assert_eq!(s.style.fg, Some(theme::ADDED_GUTTER_FG));
         assert_eq!(s.style.bg, Some(theme::ADDED_GUTTER_BG));
-        // Off-cursor added: green text, no background.
+        // Off-cursor added: readable green sign over the line band.
         let s = sign_span('+', CellTint::added(false, &pal), &pal);
-        assert_eq!(s.style.fg, Some(theme::ADDED));
-        assert_eq!(s.style.bg, None);
+        assert_eq!(s.style.fg, Some(theme::ADDED_GUTTER_FG));
+        assert_eq!(s.style.bg, Some(theme::ADDED_BG));
         // Context: neutral gutter colour.
         let s = sign_span(' ', CellTint::plain(), &pal);
         assert_eq!(s.style.fg, Some(theme::GUTTER));

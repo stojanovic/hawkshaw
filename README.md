@@ -88,13 +88,12 @@ with `set-clipboard on`).
   **part by part** — every removed line, then every added line, the way `git
   diff` reads — so a reformatted block stays legible. Chosen automatically from
   the width by default; cycle with `t`.
-- **Focused-hunk highlight**: the hunk you're deciding on is painted as a
-  red/green background band (removed/added) — running across its line-number
-  gutters and marked with a coloured left border — so the change in play stands
-  out from the surrounding diff, which stays as plain coloured text. (The
-  `minimal` theme drops the band and relies on the left border alone — see
-  [Configuration](#configuration).)
-- **Intra-line** word-level highlighting of what actually changed.
+- **Dark diff bands**: added and removed lines keep syntax highlighting over
+  dark green/red backgrounds, with the focused hunk marked by a coloured left
+  border and darker gutter accents. (The `minimal` theme drops the band and
+  relies on the left border alone — see [Configuration](#configuration).)
+- **Intra-line** word-level highlighting of what actually changed, using a
+  slightly lighter green/red patch that still lets syntax colours read clearly.
 - **Syntax highlighting** (`syntect`) and dual old/new line-number gutters.
 - **Viewport virtualization** — only the visible window is ever rendered, so it
   stays snappy on 10k+ line diffs.
@@ -116,10 +115,10 @@ The file has two optional keys:
 | `theme` | `default`, `minimal`, `noir` | `default` | colour scheme |
 | `view` | `auto`, `split`, `inline` | `auto` | diff layout |
 
-- **`theme`** — `default` is a bright, high-contrast palette with colour bands on
-  the focused hunk; `minimal` is high-contrast *text* with no background fills
-  (the focused hunk is marked by the cursor bar, and intra-line changes are
-  underlined and bold); `noir` is a black-and-white, film-noir greyscale look
+- **`theme`** — `default` is a dark, syntax-friendly palette with green/red
+  backgrounds on changed lines; `minimal` is high-contrast *text* with no
+  background fills (the focused hunk is marked by the cursor bar, and intra-line
+  changes are underlined and bold); `noir` is a black-and-white, film-noir greyscale look
   (monochrome, including
   syntax — the added/removed sides read apart by brightness rather than colour).
   (`high-contrast` is accepted as an alias of `default`.)
