@@ -310,3 +310,29 @@ fn open_rejects_a_non_repo_directory() {
     let dir = tempfile::tempdir().unwrap();
     assert!(Repo::open(dir.path()).is_err());
 }
+
+#[test]
+fn deleted_binary_file_produces_a_whole_file_hunk() {
+    let s = Scratch::new();
+    // A file with a NUL byte is treated as binary by git.
+    s.write("blob.bin", "\u{0}\u{1}\u{2}seed\n");
+    s.commit_all("init");
+    std::fs::remove_file(s.path().join("blob.bin")).unwrap();
+
+    let repo = Repo::open(s.path()).unwrap();
+    let entries = repo.snapshot().unwrap();
+    let e = entry(&entries, "blob.bin");
+
+    assert_eq!(e.status, FileStatus::Deleted);
+    assert_eq!(e.hunks.len(), 1);
+    assert!(e.hunks[0].raw_patch.is_empty());
+    assert_eq!(e.hunks[0].rows.len(), 1);
+    // A deletion is rendered as a removed row, so the placeholder text sits on
+    // the old side rather than the new.
+    assert_eq!(e.hunks[0].rows[0].kind, RowKind::Removed);
+    assert!(e.hunks[0].rows[0]
+        .old_text
+        .as_deref()
+        .unwrap()
+        .contains("whole-file verdict"));
+}

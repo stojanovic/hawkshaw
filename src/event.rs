@@ -879,6 +879,37 @@ mod tests {
     }
 
     #[test]
+    fn ignore_guards_reject_what_cannot_be_ignored() {
+        // No focused file: nothing to ignore, and no flash to explain a no-op.
+        let mut app = App::new(vec![]);
+        let apply = FakeApply::new();
+        dispatch(&mut app, &apply, key('i'), 20, 120).unwrap();
+        assert!(apply.ignored.borrow().is_empty());
+        assert!(app.flash.is_none());
+
+        // Only untracked files can be ignored — a tracked one flashes instead.
+        let mut app = app_two_files();
+        app.files[0].status = FileStatus::Modified;
+        dispatch(&mut app, &apply, key('i'), 20, 120).unwrap();
+        assert!(apply.ignored.borrow().is_empty());
+        assert_eq!(
+            app.flash.as_deref(),
+            Some("only untracked files can be ignored")
+        );
+
+        // `I` ignores the containing directory, so a root-level file has none.
+        let mut app = app_two_files();
+        app.files[0].status = FileStatus::Untracked;
+        app.files[0].path = "root.txt".into();
+        dispatch(&mut app, &apply, key('I'), 20, 120).unwrap();
+        assert!(apply.ignored.borrow().is_empty());
+        assert_eq!(
+            app.flash.as_deref(),
+            Some("file is already at the repository root")
+        );
+    }
+
+    #[test]
     fn unhandled_key_continues() {
         let mut app = app_two_files();
         assert_eq!(run_key(&mut app, key('z')), Outcome::Continue);

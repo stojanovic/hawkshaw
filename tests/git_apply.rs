@@ -326,3 +326,53 @@ fn discard_deleted_restores_the_file() {
     repo.discard_hunk(&file, &file.hunks[0]).unwrap();
     assert_eq!(s.worktree("gone.txt").unwrap(), "bye\n");
 }
+
+#[test]
+fn ignore_refuses_paths_containing_a_line_break() {
+    let s = Scratch::new();
+    s.write("seed.txt", "seed\n");
+    s.commit_all("init");
+    // Git permits newlines in filenames on POSIX platforms, but `.gitignore` is
+    // line-based: writing one verbatim would split into two rules, the second an
+    // unrooted pattern matching that name anywhere in the tree.
+    s.write("evil\nnotes.txt", "x");
+    let repo = Repo::open(s.path()).unwrap();
+    let file = repo
+        .snapshot()
+        .unwrap()
+        .into_iter()
+        .find(|f| f.path.to_string_lossy().contains('\n'))
+        .expect("the newline-named file must reach the snapshot");
+
+    assert!(repo.ignore(&file, false).is_err());
+    // Nothing was appended, so no stray rule can leak in.
+    assert!(s.worktree(".gitignore").is_none());
+}
+
+#[test]
+fn ignore_quotes_trailing_spaces_so_the_rule_still_matches() {
+    let s = Scratch::new();
+    s.write("seed.txt", "seed\n");
+    s.commit_all("init");
+    s.write("trail ", "x");
+    let repo = Repo::open(s.path()).unwrap();
+    let file = repo
+        .snapshot()
+        .unwrap()
+        .into_iter()
+        .find(|f| f.path.to_string_lossy().ends_with(' '))
+        .expect("the space-suffixed file must reach the snapshot");
+
+    let refreshed = repo.ignore(&file, false).unwrap();
+
+    assert_eq!(s.worktree(".gitignore").unwrap(), "/trail\\ \n");
+    // The point of the quoting: git must actually honour the rule.
+    assert!(
+        !refreshed.iter().any(|entry| entry.path == file.path),
+        "the ignored file must disappear from the snapshot, got {:?}",
+        refreshed
+            .iter()
+            .map(|f| f.path.to_string_lossy().to_string())
+            .collect::<Vec<_>>()
+    );
+}
