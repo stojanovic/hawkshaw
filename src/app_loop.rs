@@ -27,13 +27,18 @@ pub trait EventSource {
 
 /// Run the event loop until a quit is requested, the event source errors, or a
 /// verdict application fails.
+// ratatui 0.30 made `Backend::Error` an associated type rather than always
+// `io::Error`, so `?` needs it to satisfy anyhow's error bound.
 pub fn run<B: Backend, E: EventSource>(
     terminal: &mut Terminal<B>,
     events: &mut E,
     app: &mut App,
     apply: &dyn VerdictApply,
     clipboard: &mut dyn Clipboard,
-) -> Result<()> {
+) -> Result<()>
+where
+    B::Error: std::error::Error + Send + Sync + 'static,
+{
     // Syntax/theme sets are loaded once and reused for every frame.
     let highlighter = Highlighter::for_theme(app.theme);
     loop {

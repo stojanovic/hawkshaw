@@ -16,10 +16,10 @@ name = "hawkshaw"
 path = "src/lib.rs"
 
 [dependencies]
-ratatui = "0.29"
-crossterm = "0.28"
+ratatui = "0.30"
+crossterm = "0.29"
 # default-features off: local repo only, no https/ssh — avoids openssl/libssh2.
-git2 = { version = "0.19", default-features = false }
+git2 = { version = "0.21", default-features = false }
 # default-fancy: pure-Rust fancy-regex engine, avoids the oniguruma C dependency.
 syntect = { version = "5.2", default-features = false, features = ["default-fancy"] }
 # Extra syntect syntaxes covering languages syntect ships without — notably

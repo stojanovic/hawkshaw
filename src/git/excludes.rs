@@ -136,7 +136,7 @@ mod tests {
             .unwrap()
             .iter()
             .filter(|s| s.status().is_wt_new())
-            .filter_map(|s| s.path().map(str::to_string))
+            .filter_map(|s| s.path().ok().map(str::to_string))
             .collect();
         v.sort();
         v

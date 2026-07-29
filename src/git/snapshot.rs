@@ -22,7 +22,7 @@ pub fn snapshot(repo: &Repository) -> Result<Vec<FileEntry>> {
     let mut entries = Vec::new();
     for st in statuses.iter() {
         let status = st.status();
-        let Some(path) = st.path() else { continue };
+        let Ok(path) = st.path() else { continue };
         if status.is_wt_new() {
             entries.push(build_untracked(repo, path)?);
         } else if status.is_wt_deleted() {
