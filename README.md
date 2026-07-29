@@ -9,16 +9,8 @@ The scope stays narrow on purpose. There is no branch management, no log
 browsing, no sidebar. You read the change, you decide, you move on, with
 vim and `bat` muscle memory.
 
-<!-- GitHub strips <video> tags and does not embed repo-relative .mp4 files, so
-     the demo is a poster image linking to the video. For an inline player,
-     drag assets/hawkshaw-demo.mp4 into the README web editor on github.com and
-     replace this block with the generated user-attachments URL on its own line. -->
 <p align="center">
-  <a href="https://github.com/stojanovic/hawkshaw/raw/main/assets/hawkshaw-demo.mp4">
-    <img src="assets/hawkshaw-hero-color.png" alt="Watch the hawkshaw demo video: a focused, fullscreen, side-by-side git review tool" width="100%">
-  </a>
-  <br>
-  <em>▶ Click to watch the demo</em>
+  <img src="assets/hawkshaw-hero-color.png" alt="hawkshaw: a focused, fullscreen, side-by-side git review tool"     width="100%">
 </p>
 
 ## Why
@@ -134,7 +126,7 @@ foot, and tmux with `set-clipboard on`.
 ## Presentation
 
 <p align="center">
-  <img src="docs/theme-preview.svg" alt="The default theme: side-by-side diff with dark green and red bands and syntax highlighting" width="100%">
+  <a href="https://github.com/stojanovic/hawkshaw/raw/main/assets/hawkshaw-demo.mp4"><em>▶ Click to watch the demo</em></a>
 </p>
 
 - **Two layouts, one keystroke.** The **side-by-side** split puts the old side
