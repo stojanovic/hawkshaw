@@ -55,7 +55,9 @@ pub struct Palette {
     pub gutter: Color,
     pub context: Color,
     pub comment: Color,
+    /// Non-focused changed-line text; read only under `flat` (see [`ADDED`]).
     pub added: Color,
+    /// Non-focused changed-line text; read only under `flat` (see [`REMOVED`]).
     pub removed: Color,
     pub added_bg: Color,
     pub removed_bg: Color,
@@ -150,6 +152,8 @@ impl Palette {
             gutter: Color::Rgb(110, 110, 110),
             context: Color::Rgb(200, 200, 200),
             comment: Color::Rgb(120, 120, 120),
+            // Unused off the `flat` path; kept greyscale and ordered by
+            // brightness so the slot stays consistent with the rest of the ramp.
             added: Color::Rgb(245, 245, 245),
             removed: Color::Rgb(140, 140, 140),
             added_bg: Color::Rgb(70, 70, 70),
@@ -181,12 +185,14 @@ pub const CONTEXT: Color = Color::Rgb(255, 255, 255);
 /// emits, so tagging comments with it can never collide with real syntax colours
 /// (it is recoloured to the palette's `comment` slot at render time).
 pub const COMMENT: Color = Color::Indexed(240);
-/// Added-line fallback text when syntax highlighting has no colour for a
-/// character. The default theme normally keeps syntax colours over a dark green
-/// band, so this is intentionally light enough to read on that background.
+/// Changed-line text for a *non-focused* hunk under a `flat` palette — the
+/// dimmer shade the focused hunk's `*_emphasis` brightens against. Read only on
+/// the `flat` path: the banded themes (`default`, `noir`) leave the cell
+/// foreground unset so syntax colours show through, over a band on the focused
+/// hunk and unbanded elsewhere, so this slot never reaches them. Kept in the
+/// palette because every theme fills the same set of slots.
 pub const ADDED: Color = Color::Rgb(210, 245, 210);
-/// Removed-line fallback text when syntax highlighting has no colour for a
-/// character — the light-red counterpart of [`ADDED`].
+/// The removed-side counterpart of [`ADDED`], with the same `flat`-only role.
 pub const REMOVED: Color = Color::Rgb(245, 210, 210);
 
 /// Background fill for added lines / the new side of a modified line. This is a
@@ -210,9 +216,9 @@ pub const REMOVED_GUTTER_BG: Color = Color::Rgb(70, 16, 20);
 pub const REMOVED_GUTTER_FG: Color = Color::Rgb(255, 180, 180);
 /// The intra-line change patch for added words: only slightly lighter than the
 /// line band, so it identifies the changed word without overpowering syntax.
-pub const ADDED_EMPHASIS: Color = Color::Rgb(0, 68, 30);
+pub const ADDED_EMPHASIS: Color = Color::Rgb(0, 99, 44);
 /// The removed-side counterpart: a slightly lighter dark red patch.
-pub const REMOVED_EMPHASIS: Color = Color::Rgb(82, 22, 26);
+pub const REMOVED_EMPHASIS: Color = Color::Rgb(117, 35, 40);
 /// Foreground for text sitting on a highlight background — a light neutral that
 /// reads on both the added and removed bands.
 pub const HIGHLIGHT_FG: Color = Color::Rgb(255, 255, 255);

@@ -225,13 +225,15 @@ mod tests {
     }
 
     #[test]
-    fn off_cursor_changed_rows_keep_dark_bands() {
-        // The non-focused hunk still uses dark add/remove backgrounds so syntax
-        // highlighting remains readable while the diff signal is visible.
+    fn off_cursor_changed_rows_only_tint_gutters() {
+        // The non-focused hunk removes the full add/remove line backgrounds so
+        // it recedes, leaving only line-number gutters accented.
         let lines = render(DiffRow::added(3, "fresh"), 40, false);
-        assert!(has_bg(&lines[0], theme::ADDED_BG));
+        assert!(!has_bg(&lines[0], theme::ADDED_BG));
+        assert!(has_bg(&lines[0], theme::ADDED_GUTTER_BG));
         let lines = render(DiffRow::removed(3, "gone"), 40, false);
-        assert!(has_bg(&lines[0], theme::REMOVED_BG));
+        assert!(!has_bg(&lines[0], theme::REMOVED_BG));
+        assert!(has_bg(&lines[0], theme::REMOVED_GUTTER_BG));
     }
 
     #[test]
