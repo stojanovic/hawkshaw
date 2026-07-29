@@ -100,6 +100,48 @@ fn untracked_file_renders_as_all_additions() {
     assert!(rows.iter().all(|r| r.old_text.is_none()));
 }
 
+#[cfg(unix)]
+#[test]
+fn untracked_directory_symlink_uses_link_target_as_content() {
+    use std::os::unix::fs::symlink;
+
+    let s = Scratch::new();
+    s.write("seed.txt", "seed\n");
+    s.commit_all("init");
+    std::fs::create_dir(s.path().join("packages")).unwrap();
+    symlink("packages", s.path().join("package-link")).unwrap();
+
+    let repo = Repo::open(s.path()).unwrap();
+    let entries = repo.snapshot().unwrap();
+    let e = entry(&entries, "package-link");
+
+    assert_eq!(e.status, FileStatus::Untracked);
+    assert_eq!(e.hunks.len(), 1);
+    assert_eq!(e.hunks[0].rows.len(), 1);
+    assert_eq!(e.hunks[0].rows[0].new_text.as_deref(), Some("packages"));
+}
+
+#[cfg(unix)]
+#[test]
+fn untracked_broken_symlink_uses_link_target_as_content() {
+    use std::os::unix::fs::symlink;
+
+    let s = Scratch::new();
+    s.write("seed.txt", "seed\n");
+    s.commit_all("init");
+    symlink("missing-target", s.path().join("broken-link")).unwrap();
+
+    let repo = Repo::open(s.path()).unwrap();
+    let entries = repo.snapshot().unwrap();
+    let e = entry(&entries, "broken-link");
+
+    assert_eq!(e.status, FileStatus::Untracked);
+    assert_eq!(
+        e.hunks[0].rows[0].new_text.as_deref(),
+        Some("missing-target")
+    );
+}
+
 #[test]
 fn empty_untracked_file_yields_a_hunk_with_no_rows() {
     let s = Scratch::new();
@@ -153,7 +195,7 @@ fn handles_files_without_trailing_newline() {
 }
 
 #[test]
-fn binary_file_change_produces_an_entry_without_text_hunks() {
+fn binary_file_change_produces_a_whole_file_hunk() {
     let s = Scratch::new();
     // A file with a NUL byte is treated as binary by git.
     s.write("blob.bin", "\u{0}\u{1}\u{2}seed\n");
@@ -164,8 +206,35 @@ fn binary_file_change_produces_an_entry_without_text_hunks() {
     let entries = repo.snapshot().unwrap();
     let e = entry(&entries, "blob.bin");
     assert_eq!(e.status, FileStatus::Modified);
-    // Binary diffs carry no textual hunks; we must not panic on them.
-    assert!(e.hunks.is_empty());
+    assert_eq!(e.hunks.len(), 1);
+    assert!(e.hunks[0].raw_patch.is_empty());
+    assert_eq!(e.hunks[0].rows.len(), 1);
+    assert!(e.hunks[0].rows[0]
+        .new_text
+        .as_deref()
+        .unwrap()
+        .contains("whole-file verdict"));
+}
+
+#[test]
+fn untracked_binary_file_produces_a_whole_file_hunk() {
+    let s = Scratch::new();
+    s.write("seed.txt", "seed\n");
+    s.commit_all("init");
+    std::fs::write(s.path().join("image.png"), b"\x89PNG\r\n\x1a\n\0binary").unwrap();
+
+    let repo = Repo::open(s.path()).unwrap();
+    let entries = repo.snapshot().unwrap();
+    let e = entry(&entries, "image.png");
+
+    assert_eq!(e.status, FileStatus::Untracked);
+    assert_eq!(e.hunks.len(), 1);
+    assert_eq!(e.hunks[0].rows.len(), 1);
+    assert!(e.hunks[0].rows[0]
+        .new_text
+        .as_deref()
+        .unwrap()
+        .contains("whole-file verdict"));
 }
 
 #[test]
@@ -240,4 +309,30 @@ fn global_excludesfile_files_are_excluded() {
 fn open_rejects_a_non_repo_directory() {
     let dir = tempfile::tempdir().unwrap();
     assert!(Repo::open(dir.path()).is_err());
+}
+
+#[test]
+fn deleted_binary_file_produces_a_whole_file_hunk() {
+    let s = Scratch::new();
+    // A file with a NUL byte is treated as binary by git.
+    s.write("blob.bin", "\u{0}\u{1}\u{2}seed\n");
+    s.commit_all("init");
+    std::fs::remove_file(s.path().join("blob.bin")).unwrap();
+
+    let repo = Repo::open(s.path()).unwrap();
+    let entries = repo.snapshot().unwrap();
+    let e = entry(&entries, "blob.bin");
+
+    assert_eq!(e.status, FileStatus::Deleted);
+    assert_eq!(e.hunks.len(), 1);
+    assert!(e.hunks[0].raw_patch.is_empty());
+    assert_eq!(e.hunks[0].rows.len(), 1);
+    // A deletion is rendered as a removed row, so the placeholder text sits on
+    // the old side rather than the new.
+    assert_eq!(e.hunks[0].rows[0].kind, RowKind::Removed);
+    assert!(e.hunks[0].rows[0]
+        .old_text
+        .as_deref()
+        .unwrap()
+        .contains("whole-file verdict"));
 }

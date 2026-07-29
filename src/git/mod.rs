@@ -11,7 +11,7 @@ mod snapshot;
 
 use std::path::Path;
 
-use anyhow::Result;
+use anyhow::{bail, Context, Result};
 use git2::Repository;
 
 use crate::model::{FileEntry, Hunk};
@@ -36,6 +36,72 @@ impl Repo {
     pub fn snapshot(&self) -> Result<Vec<FileEntry>> {
         snapshot::snapshot(&self.inner)
     }
+
+    fn ignore(&self, file: &FileEntry, directory: bool) -> Result<Vec<FileEntry>> {
+        if file.status != crate::model::FileStatus::Untracked {
+            bail!("only untracked files can be added to .gitignore");
+        }
+        let target = if directory {
+            file.path
+                .parent()
+                .filter(|path| !path.as_os_str().is_empty())
+                .context("this file is already at the repository root")?
+        } else {
+            file.path.as_path()
+        };
+        // `.gitignore` is line-based and has no escape for a line break, so a
+        // path containing one cannot be expressed as a pattern at all: writing
+        // it would silently split into two rules (the tail an unrooted pattern
+        // matching that name anywhere). Refuse rather than corrupt the file.
+        if target.to_string_lossy().contains(['\n', '\r']) {
+            bail!("cannot ignore a path whose name contains a line break");
+        }
+        let pattern = format!(
+            "/{}{}",
+            escape_ignore_pattern(target),
+            if directory { "/" } else { "" }
+        );
+        let workdir = self
+            .inner
+            .workdir()
+            .context("repository has no working directory")?;
+        let ignore_path = workdir.join(".gitignore");
+        let needs_newline = std::fs::read(&ignore_path)
+            .is_ok_and(|contents| !contents.is_empty() && !contents.ends_with(b"\n"));
+        use std::io::Write;
+        let mut ignore = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(ignore_path)?;
+        if needs_newline {
+            writeln!(ignore)?;
+        }
+        writeln!(ignore, "{pattern}")?;
+        self.snapshot()
+    }
+}
+
+fn escape_ignore_pattern(path: &Path) -> String {
+    let mut escaped = String::new();
+    for c in path.to_string_lossy().chars() {
+        if matches!(c, '\\' | '!' | '#' | '[' | ']' | '*' | '?') {
+            escaped.push('\\');
+        }
+        escaped.push(c);
+    }
+    // Git drops trailing spaces from a pattern unless they are backslash-quoted,
+    // so a name ending in one would produce a rule that never matches it — the
+    // ignore would silently do nothing. Quote them.
+    let trailing = escaped.len() - escaped.trim_end_matches(' ').len();
+    if trailing > 0 {
+        let keep = escaped.len() - trailing;
+        let mut quoted = escaped[..keep].to_string();
+        for _ in 0..trailing {
+            quoted.push_str("\\ ");
+        }
+        return quoted;
+    }
+    escaped
 }
 
 /// The repository operations the event layer depends on. Injecting this
@@ -53,6 +119,11 @@ pub trait VerdictApply {
     fn unstage_hunk(&self, file: &FileEntry, hunk: &Hunk) -> Result<()>;
     /// Re-read the working tree (the `r` refresh).
     fn resnapshot(&self) -> Result<Vec<FileEntry>>;
+    /// Add an untracked file (or its parent directory) to the root `.gitignore`
+    /// and return a refreshed snapshot.
+    fn ignore(&self, _file: &FileEntry, _directory: bool) -> Result<Vec<FileEntry>> {
+        bail!("ignore is not supported by this verdict sink")
+    }
 }
 
 impl VerdictApply for Repo {
@@ -70,5 +141,58 @@ impl VerdictApply for Repo {
     }
     fn resnapshot(&self) -> Result<Vec<FileEntry>> {
         self.snapshot()
+    }
+    fn ignore(&self, file: &FileEntry, directory: bool) -> Result<Vec<FileEntry>> {
+        Repo::ignore(self, file, directory)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::FileStatus;
+
+    /// A sink implementing only the *required* trait methods, so `ignore` falls
+    /// through to the default body. `Repo` and the event-layer fake both
+    /// override it, so nothing else exercises that path.
+    struct NoIgnore;
+
+    impl VerdictApply for NoIgnore {
+        fn stage_hunk(&self, _file: &FileEntry, _hunk: &Hunk) -> Result<()> {
+            Ok(())
+        }
+        fn discard_hunk(&self, _file: &FileEntry, _hunk: &Hunk) -> Result<()> {
+            Ok(())
+        }
+        fn discard_file(&self, _file: &FileEntry) -> Result<()> {
+            Ok(())
+        }
+        fn unstage_hunk(&self, _file: &FileEntry, _hunk: &Hunk) -> Result<()> {
+            Ok(())
+        }
+        fn resnapshot(&self) -> Result<Vec<FileEntry>> {
+            Ok(Vec::new())
+        }
+    }
+
+    #[test]
+    fn a_sink_without_ignore_support_says_so() {
+        let file = FileEntry::new("a.txt", FileStatus::Untracked, Vec::new());
+        let hunk = Hunk::new(1, 1, Vec::new(), String::new());
+        let sink = NoIgnore;
+
+        let err = sink.ignore(&file, false).unwrap_err();
+        assert!(
+            err.to_string().contains("not supported"),
+            "unexpected message: {err}"
+        );
+
+        // The required methods are inert here; call them so this stand-in sink
+        // is fully exercised rather than becoming uncovered itself.
+        sink.stage_hunk(&file, &hunk).unwrap();
+        sink.discard_hunk(&file, &hunk).unwrap();
+        sink.discard_file(&file).unwrap();
+        sink.unstage_hunk(&file, &hunk).unwrap();
+        assert!(sink.resnapshot().unwrap().is_empty());
     }
 }

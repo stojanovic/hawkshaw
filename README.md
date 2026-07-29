@@ -68,11 +68,16 @@ hawkshaw --version
 | `u` | undo the last verdict |
 | `c` | copy the file path + current hunk (as a diff) to the clipboard |
 | `r` | refresh (re-read git status) |
+| `i` / `I` | add an untracked file / its containing directory to the root `.gitignore`, then refresh |
 | `?` | help overlay |
 | `q` | quit (warns if hunks are undecided) |
 
 Discards are destructive and always confirm first; for an untracked file,
 discard deletes the file.
+
+Binary files (such as images) cannot be reviewed hunk by hunk. They are shown
+with a whole-file placeholder and accept the same verdict keys: `y`/`Y` stages
+the complete file, `n`/`N` skips it, and `dd`/`DD` discards it after confirmation.
 
 `c` copies the current file path followed by its hunk as a unified diff —
 handy for pasting into an AI assistant to ask about the change. It uses the

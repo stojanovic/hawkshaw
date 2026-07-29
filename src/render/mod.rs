@@ -79,7 +79,7 @@ fn draw_footer(frame: &mut Frame, area: Rect, app: &App) {
                 .add_modifier(Modifier::BOLD),
         ),
         None => (
-            " j/k scroll · J/K hunk · h/l file · t view · y stage · n skip · dd discard · u undo · c copy · ? help · q quit"
+            " j/k scroll · J/K hunk · h/l file · y stage · n skip · i/I ignore · dd discard · u undo · ? help · q quit"
                 .to_string(),
             Style::default().fg(app.palette.gutter),
         ),

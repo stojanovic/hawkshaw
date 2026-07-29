@@ -75,7 +75,7 @@ KEYS (also available in-app via ?):
     j/k scroll   J/K hunk   h/l file   g/G top/bottom
     F/B full page   Ctrl-d/u half page
     y/n stage·skip hunk     Y/N whole file     dd/DD discard (confirm)
-    t cycle view (auto/split/inline)   c copy file+hunk   u undo   r refresh   ? help   q quit
+    t cycle view   c copy file+hunk   i/I ignore file/folder   u undo   r refresh   ? help   q quit
 
 By default the view is chosen from the terminal width: side-by-side split at
 >=120 columns, unified inline below that. Press t to cycle auto -> split ->
