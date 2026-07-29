@@ -88,10 +88,10 @@ with `set-clipboard on`).
   **part by part** — every removed line, then every added line, the way `git
   diff` reads — so a reformatted block stays legible. Chosen automatically from
   the width by default; cycle with `t`.
-- **Dark diff bands**: added and removed lines keep syntax highlighting over
-  dark green/red backgrounds, with the focused hunk marked by a coloured left
-  border and darker gutter accents. (The `minimal` theme drops the band and
-  relies on the left border alone — see [Configuration](#configuration).)
+- **Dark focused diff bands**: the focused hunk keeps syntax highlighting over
+  dark green/red backgrounds; non-focused hunks recede to syntax-coloured text
+  with only their gutters tinted. (The `minimal` theme drops the band and relies
+  on the left border alone — see [Configuration](#configuration).)
 - **Intra-line** word-level highlighting of what actually changed, using a
   slightly lighter green/red patch that still lets syntax colours read clearly.
 - **Syntax highlighting** (`syntect`) and dual old/new line-number gutters.
@@ -116,9 +116,9 @@ The file has two optional keys:
 | `view` | `auto`, `split`, `inline` | `auto` | diff layout |
 
 - **`theme`** — `default` is a dark, syntax-friendly palette with green/red
-  backgrounds on changed lines; `minimal` is high-contrast *text* with no
-  background fills (the focused hunk is marked by the cursor bar, and intra-line
-  changes are underlined and bold); `noir` is a black-and-white, film-noir greyscale look
+  backgrounds on the focused changed lines; `minimal` is high-contrast *text*
+  with no background fills (the focused hunk is marked by the cursor bar, and
+  intra-line changes are underlined and bold); `noir` is a black-and-white, film-noir greyscale look
   (monochrome, including
   syntax — the added/removed sides read apart by brightness rather than colour).
   (`high-contrast` is accepted as an alias of `default`.)

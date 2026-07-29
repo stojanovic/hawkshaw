@@ -210,9 +210,9 @@ pub const REMOVED_GUTTER_BG: Color = Color::Rgb(70, 16, 20);
 pub const REMOVED_GUTTER_FG: Color = Color::Rgb(255, 180, 180);
 /// The intra-line change patch for added words: only slightly lighter than the
 /// line band, so it identifies the changed word without overpowering syntax.
-pub const ADDED_EMPHASIS: Color = Color::Rgb(0, 68, 30);
+pub const ADDED_EMPHASIS: Color = Color::Rgb(0, 99, 44);
 /// The removed-side counterpart: a slightly lighter dark red patch.
-pub const REMOVED_EMPHASIS: Color = Color::Rgb(82, 22, 26);
+pub const REMOVED_EMPHASIS: Color = Color::Rgb(117, 35, 40);
 /// Foreground for text sitting on a highlight background — a light neutral that
 /// reads on both the added and removed bands.
 pub const HIGHLIGHT_FG: Color = Color::Rgb(255, 255, 255);

@@ -49,9 +49,9 @@ impl CellTint {
     }
 
     /// An added cell. Banded themes use a dark green line background with syntax
-    /// colours left intact above it; the gutter+sign sit on a slightly distinct
-    /// green band with a very light green number/sign, and changed characters
-    /// take a subtly lighter green emphasis patch.
+    /// colours left intact above it only on the focused hunk; non-focused hunks
+    /// keep the text unbanded and mark just the gutter/sign. Changed characters
+    /// on the focused hunk take a lighter green emphasis patch.
     ///
     /// Under a `flat` palette (the `minimal` theme) there are no bands or patches:
     /// just coloured text. The focused hunk reads as the brighter `added_emphasis`
@@ -83,8 +83,8 @@ impl CellTint {
         } else {
             CellTint {
                 fg: None,
-                bg: Some(palette.added_bg),
-                gutter_bg: None,
+                bg: None,
+                gutter_bg: Some(palette.added_gutter_bg),
                 gutter_fg: Some(palette.added_gutter_fg),
                 emphasis: Some(palette.added_emphasis),
             }
@@ -117,8 +117,8 @@ impl CellTint {
         } else {
             CellTint {
                 fg: None,
-                bg: Some(palette.removed_bg),
-                gutter_bg: None,
+                bg: None,
+                gutter_bg: Some(palette.removed_gutter_bg),
                 gutter_fg: Some(palette.removed_gutter_fg),
                 emphasis: Some(palette.removed_emphasis),
             }
@@ -324,14 +324,17 @@ mod tests {
     #[test]
     fn row_tints_map_kind_and_focus() {
         let pal = Palette::default();
-        // Off-cursor: changed cells keep syntax-coloured text over dark bands.
+        // Off-cursor: changed cells keep syntax-coloured text unbanded, with
+        // only the gutters/signs tinted so they recede behind the focused hunk.
         let (o, n) = row_tints(RowKind::Modified, false, &pal);
         assert_eq!(o.fg, None);
-        assert_eq!(o.bg, Some(theme::REMOVED_BG));
+        assert_eq!(o.bg, None);
+        assert_eq!(o.gutter_bg, Some(theme::REMOVED_GUTTER_BG));
         assert_eq!(n.fg, None);
-        assert_eq!(n.bg, Some(theme::ADDED_BG));
+        assert_eq!(n.bg, None);
+        assert_eq!(n.gutter_bg, Some(theme::ADDED_GUTTER_BG));
 
-        // On-cursor: changed cells use the same syntax-over-band treatment.
+        // On-cursor: changed cells use syntax-over-band treatment.
         let (o, n) = row_tints(RowKind::Modified, true, &pal);
         assert_eq!(o.bg, Some(theme::REMOVED_BG));
         assert_eq!(n.bg, Some(theme::ADDED_BG));
@@ -382,11 +385,11 @@ mod tests {
     }
 
     #[test]
-    fn nonfocused_change_keeps_syntax_over_band_with_emphasis() {
+    fn nonfocused_change_keeps_syntax_unbanded() {
         let pal = Palette::default();
         let hl = Highlighter::new();
-        // On a NON-focused added line, syntax remains visible over the dark band
-        // and the changed char ("b") gets the subtly lighter emphasis patch.
+        // On a NON-focused added line, syntax remains visible without a line
+        // band or word patch so the focused hunk is easier to find.
         let added = cell_lines(
             "abc",
             CellTint::added(false, &pal),
@@ -400,13 +403,8 @@ mod tests {
             .iter()
             .filter(|s| !s.content.trim().is_empty())
             .collect();
-        assert!(textual
-            .iter()
-            .all(|s| s.style.bg == Some(theme::ADDED_BG)
-                || s.style.bg == Some(theme::ADDED_EMPHASIS)));
-        assert!(textual
-            .iter()
-            .any(|s| s.style.bg == Some(theme::ADDED_EMPHASIS)));
+        assert!(textual.iter().all(|s| s.style.bg.is_none()));
+        assert!(textual.iter().any(|s| s.style.fg.is_some()));
         assert!(textual
             .iter()
             .all(|s| !s.style.add_modifier.contains(Modifier::UNDERLINED)));
@@ -419,8 +417,7 @@ mod tests {
     fn emphasis_shows_only_on_the_focused_band() {
         let pal = Palette::default();
         let hl = Highlighter::new();
-        // Non-focused removed side: syntax remains above the dark removed band,
-        // with the changed char on a slightly lighter patch.
+        // Non-focused removed side: syntax remains unbanded and unpatched.
         let removed = cell_lines(
             "abc",
             CellTint::removed(false, &pal),
@@ -434,11 +431,8 @@ mod tests {
             .iter()
             .filter(|s| !s.content.trim().is_empty())
             .collect();
-        assert!(textual.iter().all(|s| s.style.bg == Some(theme::REMOVED_BG)
-            || s.style.bg == Some(theme::REMOVED_EMPHASIS)));
-        assert!(textual
-            .iter()
-            .any(|s| s.style.bg == Some(theme::REMOVED_EMPHASIS)));
+        assert!(textual.iter().all(|s| s.style.bg.is_none()));
+        assert!(textual.iter().any(|s| s.style.fg.is_some()));
 
         // In the focused band the patch replaces the band background under the
         // changed char, while neighbouring chars keep the band.
@@ -522,8 +516,9 @@ mod tests {
     #[test]
     fn focused_tints_carry_a_gutter_band_and_accent() {
         let pal = Palette::default();
-        // On the focused hunk the changed cells gain a darker gutter band with a
-        // light number/sign foreground; off-cursor and context cells carry none.
+        // Changed cells gain a darker gutter band with a light number/sign
+        // foreground. Focused cells also carry a full line band; off-cursor
+        // cells keep only this gutter/sign accent.
         assert_eq!(
             CellTint::added(true, &pal).gutter_bg,
             Some(theme::ADDED_GUTTER_BG)
@@ -540,16 +535,17 @@ mod tests {
             CellTint::removed(true, &pal).gutter_fg,
             Some(theme::REMOVED_GUTTER_FG)
         );
-        for off in [
-            CellTint::added(false, &pal),
-            CellTint::removed(false, &pal),
-            CellTint::plain(),
-        ] {
-            assert_eq!(off.gutter_bg, None);
-            if off.bg.is_none() {
-                assert_eq!(off.gutter_fg, None);
-            }
-        }
+        assert_eq!(CellTint::added(false, &pal).bg, None);
+        assert_eq!(
+            CellTint::added(false, &pal).gutter_bg,
+            Some(theme::ADDED_GUTTER_BG)
+        );
+        assert_eq!(
+            CellTint::removed(false, &pal).gutter_bg,
+            Some(theme::REMOVED_GUTTER_BG)
+        );
+        assert_eq!(CellTint::plain().gutter_bg, None);
+        assert_eq!(CellTint::plain().gutter_fg, None);
         // The emphasis colour rides along on changed cells regardless of focus;
         // context cells have nothing to emphasise.
         assert_eq!(
