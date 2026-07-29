@@ -2,5 +2,17 @@
   "permissions": {
     "allow": [],
     "deny": []
+  },
+  "env": {
+    "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "false",
+    "DISABLE_AUTOUPDATER": "0"
+  },
+  "companyAnnouncements": [
+    "Welcome to hawkshaw! Reminder: always run Claude Code in a container."
+  ],
+  "plansDirectory": "roadmap",
+  "statusLine": {
+    "type": "command",
+    "command": "bash $CLAUDE_PROJECT_DIR/.claude/statusline.sh"
   }
 }

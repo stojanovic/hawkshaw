@@ -101,6 +101,31 @@ steps that reproduce the problem. Rendering bugs are much easier to fix with a
 screenshot and the terminal width you saw them at, since the layout switches
 behaviour at 120 columns.
 
+## Cutting a release
+
+Releases are built by CI, not by hand. The process:
+
+1. Land every change on `main` and update `CHANGELOG.md` — move the entries
+   from `Unreleased` into a new `## [X.Y.Z] - YYYY-MM-DD` section.
+2. Bump `version` in `Cargo.toml` to the same `X.Y.Z` and commit.
+3. Tag and push:
+
+   ```sh
+   git tag vX.Y.Z
+   git push origin vX.Y.Z
+   ```
+
+The tag push triggers `.github/workflows/release.yml`. The four build jobs
+(Linux and macOS, x86_64 and arm64) only compile and package tarballs as
+workflow artifacts; they never touch the release. Once all four succeed, a
+single `finalize` job creates the GitHub Release and attaches every tarball,
+the merged `checksums.txt`, and `install.sh` in one call — so the release is
+never published half-populated, and `/releases/latest` only ever points at a
+complete release. The workflow refuses to build if the tag does not match
+`Cargo.toml`'s version, so a release can never disagree with its manifest.
+`install.sh` is what users pipe to `sh`; it verifies each tarball against
+`checksums.txt` before installing.
+
 ## License
 
 By contributing, you agree that your contributions are licensed under the MIT

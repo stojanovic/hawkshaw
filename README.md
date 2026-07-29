@@ -9,8 +9,16 @@ The scope stays narrow on purpose. There is no branch management, no log
 browsing, no sidebar. You read the change, you decide, you move on, with
 vim and `bat` muscle memory.
 
+<!-- GitHub strips <video> tags and does not embed repo-relative .mp4 files, so
+     the demo is a poster image linking to the video. For an inline player,
+     drag assets/hawkshaw-demo.mp4 into the README web editor on github.com and
+     replace this block with the generated user-attachments URL on its own line. -->
 <p align="center">
-  <img src="assets/hawkshaw-hero-color.png" alt="hawkshaw: a focused, fullscreen, side-by-side git review tool"     width="100%">
+  <a href="https://github.com/stojanovic/hawkshaw/raw/main/assets/hawkshaw-demo.mp4">
+    <img src="assets/hawkshaw-hero-color.png" alt="Watch the hawkshaw demo video: a focused, fullscreen, side-by-side git review tool" width="100%">
+  </a>
+  <br>
+  <em>▶ Click to watch the demo</em>
 </p>
 
 ## Why
@@ -25,6 +33,27 @@ hawkshaw takes one job. It puts a large diff in front of you, hunk by hunk, and
 keeps the interface out of the way while you work through it.
 
 ## Install
+
+### Prebuilt binary (recommended)
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/stojanovic/hawkshaw/main/install.sh | sh
+```
+
+The script detects your OS and architecture (Linux and macOS, x86_64 and
+arm64), downloads the matching binary from the latest GitHub release, verifies
+its SHA-256 against the release checksums before installing anything, and puts
+`hawkshaw` in `~/.local/bin` (or `/usr/local/bin` when run as root).
+
+For a reproducible build — in a Dockerfile, for example — pin both the script
+and the binary to the same tag, so nothing moves underneath you:
+
+```dockerfile
+RUN curl -fsSL https://github.com/stojanovic/hawkshaw/releases/download/v0.1.0/install.sh \
+  | VERSION=0.1.0 PREFIX=/usr/local sh
+```
+
+### From source
 
 You need a Rust toolchain. There is no system `libgit2` to install first, since
 `git2` builds a bundled copy.
