@@ -1,0 +1,44 @@
+# Changelog
+
+All notable changes to hawkshaw are recorded here.
+
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+## [0.1.0] - 2026-07-29
+
+First public release.
+
+### Added
+
+- Fullscreen hunk-by-hunk review of unstaged working tree changes, applying
+  verdicts to the git index as you make them.
+- Two layouts: a side-by-side split (old left, new right, changed lines
+  aligned) and a unified inline view. Chosen from terminal width by default,
+  switching at 120 columns, and cycled at runtime with `t`.
+- Syntax highlighting via `syntect`, with `two-face` covering the extra
+  languages syntect ships without, notably TypeScript and TSX.
+- Intra-line word-level highlighting of what actually changed.
+- Verdict keys: `y`/`n` per hunk, `Y`/`N` for the rest of the file, `dd` and
+  `DD` to discard a hunk or a whole file after confirmation, `u` to undo.
+- Whole-file verdicts for binary files, which cannot be split into hunks.
+- `c` copies the current file path and hunk as a unified diff to the system
+  clipboard over OSC 52, which works across SSH.
+- `i` and `I` append an untracked file or its directory to the root
+  `.gitignore` and refresh.
+- Ignore handling that matches `git status`, honouring in-repo `.gitignore`,
+  `.git/info/exclude`, `core.excludesfile` (including `~`-relative paths),
+  `~/.config/git/ignore`, `~/.gitignore_global`, and `~/.gitignore`.
+- Three themes: `default`, `minimal`, and `noir`, with `high-contrast` accepted
+  as an alias of `default`.
+- Optional TOML config at `~/.hawkshaw/config.toml`, relocatable with
+  `--config`, setting `theme` and `view`. Invalid config fails at startup with
+  an explicit error.
+- Viewport virtualization, so only the visible window renders and 10k+ line
+  diffs stay responsive.
+- Automatic exit with a summary once every hunk has a verdict.
+
+[Unreleased]: https://github.com/stojanovic/hawkshaw/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/stojanovic/hawkshaw/releases/tag/v0.1.0

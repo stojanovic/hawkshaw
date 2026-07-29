@@ -1,49 +1,66 @@
+<p align="center">
+  <img src="assets/hawkshaw-hero-color.png" alt="hawkshaw: a focused, fullscreen, side-by-side git review tool" width="100%">
+</p>
+
 # hawkshaw
 
 A focused, fullscreen, **side-by-side** git review tool. `hawkshaw` walks you
-through the *unstaged* changes in a working tree — one file at a time — and lets
-you render a verdict on each **hunk** before committing. When it exits, the
-index is staged exactly as you decided and you run `git commit` yourself.
+through the *unstaged* changes in a working tree, one file at a time, and lets
+you render a verdict on every **hunk** before you commit. When it exits, the
+index is staged exactly as you decided. You run `git commit` yourself.
 
-It is deliberately narrow: no branch management, no log browsing, no sidebar.
-Just reading the change and deciding on it, with vim/`bat` muscle memory.
+The scope stays narrow on purpose. There is no branch management, no log
+browsing, no sidebar. You read the change, you decide, you move on, with
+vim and `bat` muscle memory.
 
 ## Why
 
-AI-assisted coding produces large diffs that a human must review. The usual
-terminal tools sit at two unhelpful extremes — full git TUIs (lazygit, gitui)
-are busy general-purpose clients, while `git diff` / `git add -p` have no real
-scrolling or fullscreen reading mode. `hawkshaw` is built for exactly one job:
-reviewing a big diff, hunk by hunk, fast.
+AI-assisted coding produces diffs too long to skim, and somebody still has to
+read every line of them. The terminal tools that already exist pull in two
+directions. Full git clients like lazygit and gitui do everything, so they put
+a busy general-purpose interface between you and the code. `git diff` and
+`git add -p` do too little: no real scrolling, no fullscreen reading mode.
+
+hawkshaw takes one job. It puts a large diff in front of you, hunk by hunk, and
+keeps the interface out of the way while you work through it.
 
 ## Install
 
+You need a Rust toolchain. There is no system `libgit2` to install first, since
+`git2` builds a bundled copy.
+
 ```sh
+git clone https://github.com/stojanovic/hawkshaw.git
+cd hawkshaw
 cargo install --path .
 ```
 
+That puts the `hawkshaw` binary in `~/.cargo/bin`.
+
 ## Usage
 
-Run inside a git repository:
+Run it inside a git repository:
 
 ```sh
 hawkshaw
 ```
 
-It snapshots the working tree at launch (modified, untracked, and deleted
-files; already-staged files are out of scope), presents the first file
-fullscreen, and applies your verdicts to the index as you make them. By default
-the layout adapts to the terminal width — side-by-side at **≥ 120 columns**, a
-unified inline view below that (configurable; see [Configuration](#configuration)).
+It snapshots the working tree at launch, taking modified, untracked, and
+deleted files. Anything already staged is out of scope. The first file opens
+fullscreen, and your verdicts hit the index as you make them.
 
-Ignored files are skipped exactly as `git status` would skip them — honoring
-not just in-repo `.gitignore` and `.git/info/exclude` but your **global**
-ignore configuration too (`core.excludesfile`, including a `~`-relative path,
-and the conventional `~/.config/git/ignore`, `~/.gitignore_global`, and
-`~/.gitignore`).
+The layout follows the terminal width by default: side-by-side at **120
+columns** or wider, unified inline below that. Pin it if you would rather
+decide yourself. See [Configuration](#configuration).
 
-Once you've rendered a verdict on every hunk, hawkshaw prints a short success
-summary and exits — no need to press `q`.
+Ignored files disappear the same way `git status` makes them disappear. That
+covers the in-repo `.gitignore` and `.git/info/exclude`, and your **global**
+ignore configuration too: `core.excludesfile`, including a `~`-relative path,
+plus the conventional `~/.config/git/ignore`, `~/.gitignore_global`, and
+`~/.gitignore`.
+
+Once every hunk has a verdict, hawkshaw prints a short summary and closes the
+case. No need to press `q`.
 
 ```sh
 hawkshaw --help      # keymap and options
@@ -60,83 +77,91 @@ hawkshaw --version
 | `g` / `G`, `Home` / `End` | top / bottom |
 | `J` / `K` | next / previous hunk |
 | `h` / `l`, `←` / `→` | previous / next file |
-| `t` | cycle view: auto → split → inline |
+| `t` | cycle view: auto, split, inline |
 | `y` / `n` | stage / skip the current hunk |
 | `Y` / `N` | stage / skip every remaining hunk in the file |
 | `dd` | discard the current hunk (confirm) |
-| `DD` | discard the whole file → HEAD (confirm) |
+| `DD` | discard the whole file back to HEAD (confirm) |
 | `u` | undo the last verdict |
-| `c` | copy the file path + current hunk (as a diff) to the clipboard |
+| `c` | copy the file path and current hunk (as a diff) to the clipboard |
 | `r` | refresh (re-read git status) |
-| `i` / `I` | add an untracked file / its containing directory to the root `.gitignore`, then refresh |
+| `i` / `I` | add an untracked file, or its directory, to the root `.gitignore`, then refresh |
 | `?` | help overlay |
 | `q` | quit (warns if hunks are undecided) |
 
-Discards are destructive and always confirm first; for an untracked file,
-discard deletes the file.
+Discards destroy work and always ask first. For an untracked file, a discard
+deletes the file.
 
-Binary files (such as images) cannot be reviewed hunk by hunk. They are shown
-with a whole-file placeholder and accept the same verdict keys: `y`/`Y` stages
-the complete file, `n`/`N` skips it, and `dd`/`DD` discards it after confirmation.
+Binary files, images among them, do not split into hunks. hawkshaw shows a
+whole-file placeholder that takes the same verdict keys: `y`/`Y` stages the
+complete file, `n`/`N` skips it, `dd`/`DD` discards it after confirmation.
 
-`c` copies the current file path followed by its hunk as a unified diff —
-handy for pasting into an AI assistant to ask about the change. It uses the
-OSC 52 terminal escape, so it sets the system clipboard even over SSH, on
-terminals that support it (iTerm2, kitty, WezTerm, Alacritty, foot, and tmux
-with `set-clipboard on`).
+`c` copies the current file path followed by its hunk as a unified diff, ready
+to paste into an AI assistant when you want a second opinion on the change. It
+writes through the OSC 52 terminal escape, so the system clipboard picks it up
+even over SSH, on terminals that support it: iTerm2, kitty, WezTerm, Alacritty,
+foot, and tmux with `set-clipboard on`.
 
 ## Presentation
 
-- **Two layouts, one keystroke**: a **side-by-side** split (old − left, new +
-  right, changed lines aligned) and a **unified inline** view (`-`/`+` stacked,
-  one full-width column for narrower terminals) that shows each changed block
-  **part by part** — every removed line, then every added line, the way `git
-  diff` reads — so a reformatted block stays legible. Chosen automatically from
-  the width by default; cycle with `t`.
-- **Dark focused diff bands**: the focused hunk keeps syntax highlighting over
-  dark green/red backgrounds; non-focused hunks recede to syntax-coloured text
-  with only their gutters tinted. (The `minimal` theme drops the band and relies
-  on the left border alone — see [Configuration](#configuration).)
-- **Intra-line** word-level highlighting of what actually changed, using a
-  slightly lighter green/red patch that still lets syntax colours read clearly.
-- **Syntax highlighting** (`syntect`) and dual old/new line-number gutters.
-- **Viewport virtualization** — only the visible window is ever rendered, so it
-  stays snappy on 10k+ line diffs.
+<p align="center">
+  <img src="docs/theme-preview.svg" alt="The default theme: side-by-side diff with dark green and red bands and syntax highlighting" width="100%">
+</p>
+
+- **Two layouts, one keystroke.** The **side-by-side** split puts the old side
+  on the left, the new side on the right, and aligns changed lines across the
+  gap. The **unified inline** view stacks `-` over `+` in one full-width column
+  for narrower terminals, showing each changed block part by part: every
+  removed line, then every added line, the way `git diff` reads. A reformatted
+  block stays legible either way. Width picks the layout by default, and `t`
+  cycles it.
+- **Dark focused diff bands.** The focused hunk keeps its syntax highlighting
+  over dark green and red backgrounds. Everything else recedes to plain
+  syntax-coloured text with only the gutters tinted, so your eye lands where
+  the decision is. The `minimal` theme drops the band and leans on the left
+  border alone.
+- **Intra-line highlighting** marks the words that actually changed, in a
+  lighter green or red patch that still lets the syntax colours read through.
+- **Syntax highlighting** through `syntect`, with dual old and new line-number
+  gutters.
+- **Viewport virtualization.** Only the visible window ever renders, so a
+  10,000-line diff scrolls as fast as a ten-line one.
 
 ## Configuration
 
 hawkshaw reads an optional TOML config file, by default from
-`~/.hawkshaw/config.toml`. Point it elsewhere with `--config`:
+`~/.hawkshaw/config.toml`. Point it somewhere else with `--config`:
 
 ```sh
 hawkshaw --config ./review.toml
 hawkshaw --config=./review.toml
 ```
 
-The file has two optional keys:
+The file takes two optional keys:
 
 | Key | Values | Default | Meaning |
 |-----|--------|---------|---------|
 | `theme` | `default`, `minimal`, `noir` | `default` | colour scheme |
 | `view` | `auto`, `split`, `inline` | `auto` | diff layout |
 
-- **`theme`** — `default` is a dark, syntax-friendly palette with green/red
-  backgrounds on the focused changed lines; `minimal` is high-contrast *text*
-  with no background fills (the focused hunk is marked by the cursor bar, and
-  intra-line changes are underlined and bold); `noir` is a black-and-white, film-noir greyscale look
-  (monochrome, including
-  syntax — the added/removed sides read apart by brightness rather than colour).
-  (`high-contrast` is accepted as an alias of `default`.)
-- **`view`** — `auto` (the default) picks the layout from the terminal/pane
-  width: side-by-side **split** at ≥ 120 columns, unified **inline** below that,
-  and it re-adapts live as you resize (e.g. a tmux split). `split` and `inline`
-  pin a layout. The `t` key cycles the preference at runtime (`auto` → `split` →
-  `inline`).
+**`theme`** picks the palette. `default` is a dark, syntax-friendly scheme with
+green and red backgrounds on the focused changed lines. `minimal` is
+high-contrast *text* with no background fills, marking the focused hunk with
+the cursor bar and underlining intra-line changes in bold. `noir` goes
+black-and-white, film-noir greyscale, monochrome down to the syntax, where the
+added and removed sides read apart by brightness instead of colour.
+`high-contrast` still works as an alias of `default`.
 
-Both keys are optional; an omitted key falls back to its default, and a missing
-config file is fine — defaults apply throughout. An invalid config (an unknown
-value or malformed TOML) makes hawkshaw exit with a clear error message before
-starting, rather than silently ignoring it.
+**`view`** sets the layout. `auto`, the default, reads the terminal or pane
+width and takes the side-by-side **split** at 120 columns or wider, unified
+**inline** below that. It re-adapts live as you resize, a tmux split included.
+`split` and `inline` pin one layout. The `t` key cycles the preference at
+runtime, from `auto` to `split` to `inline`.
+
+Both keys are optional. An omitted key falls back to its default, and a missing
+config file is fine, since the defaults apply throughout. An invalid config, an
+unknown value or malformed TOML, makes hawkshaw exit with a clear error before
+it starts rather than quietly ignoring what you wrote.
 
 ```toml
 # ~/.hawkshaw/config.toml
@@ -146,9 +171,19 @@ view  = "inline"
 
 ## How it's built
 
-Rust, synchronous (no async). `ratatui` + `crossterm` for the TUI, `git2`
-(libgit2) for reading status/diffs and applying verdicts, `syntect` for
-highlighting, and `similar` for line pairing and intra-line change detection.
+Rust, synchronous, no async. `ratatui` and `crossterm` drive the TUI, `git2`
+(libgit2) reads status and diffs and applies your verdicts, `syntect` handles
+highlighting, and `similar` does line pairing and intra-line change detection.
 
-The crate is split into a thin binary and a fully testable library; CI enforces
+The crate splits into a thin binary and a fully testable library. CI enforces
 **100% line and function coverage**.
+
+## Contributing
+
+Bug reports and pull requests are welcome. Read
+[CONTRIBUTING.md](CONTRIBUTING.md) first, particularly the part about the
+coverage gate, which turns down any code that arrives without a test.
+
+## License
+
+MIT. See [LICENSE](LICENSE).

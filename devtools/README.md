@@ -1,34 +1,60 @@
-# Using Dev VM for development
+# Dev container
 
-## Bootstrap - outside the container
+An optional Docker image for working on hawkshaw without installing a Rust
+toolchain on your host. It is a Debian bookworm base with rustc/cargo 1.96.0,
+git, ripgrep, jq, vim, and the Claude Code CLI preinstalled. Nothing in the
+project requires it; `cargo build` on the host works just as well.
 
-First, you need to bootstrap the Docker container by running the following command:
+All commands below run on the **host**, from the `devtools` directory.
 
-```
+## Build the image
+
+```sh
 cd devtools
 make docker-image
 ```
 
-## Start dev env  - outside the container
+The image is tagged `hawkshaw` and built for `linux/arm64` by default.
+Override either with a variable:
 
-Then, you can connect to your Docker container using the following command:
-
+```sh
+make docker-image DOCKER_PLATFORM=linux/amd64 DOCKER_IMAGE_NAME=hawkshaw-dev
 ```
+
+## Open a shell
+
+```sh
 cd devtools
 make shell
 ```
 
-Make sure you install the dependencies by running the `pnpm install` command in the root folder of the project.
+This mounts the repository root at `/workspace` and drops you into bash there.
+Build and test with the usual cargo commands, as described in
+[CONTRIBUTING.md](../CONTRIBUTING.md):
 
-To start Claude Code, simply type `claude` (CLI will prompt you to login). **IMPORTANT NOTE:** CLI will not be able to open the browser directly, you need to copy the URL and then paste the code from the Claude login page.
-
-## Attach to a session  - outside the container
-
-If you want another session in the same container (e.g., to run the web app), run the following command:
-
+```sh
+cargo build
+cargo test
 ```
+
+To start Claude Code, type `claude`. The CLI cannot open a browser from inside
+the container, so copy the login URL to your host browser and paste the code
+back.
+
+## Attach a second session
+
+To get another shell in the already-running container:
+
+```sh
 cd devtools
 make attach
 ```
 
-You can start the web app using `pnpm --filter @competitortracker/web dev` (or `pnpm dev` to run every dev server at once). You might need to append `--host` to allow connecting from the host by running `pnpm --filter @competitortracker/web dev -- --host`.
+## Root shell
+
+For installing extra system packages inside a throwaway container:
+
+```sh
+cd devtools
+make root
+```
