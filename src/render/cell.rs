@@ -50,8 +50,9 @@ impl CellTint {
 
     /// An added cell. Banded themes use a dark green line background with syntax
     /// colours left intact above it only on the focused hunk; non-focused hunks
-    /// keep the text unbanded and mark just the gutter/sign. Changed characters
-    /// on the focused hunk take a lighter green emphasis patch.
+    /// keep the text unbanded and mark just the gutter/sign, carrying no
+    /// per-character emphasis. Changed characters on the focused hunk take a
+    /// lighter green emphasis patch.
     ///
     /// Under a `flat` palette (the `minimal` theme) there are no bands or patches:
     /// just coloured text. The focused hunk reads as the brighter `added_emphasis`
@@ -86,7 +87,9 @@ impl CellTint {
                 bg: None,
                 gutter_bg: Some(palette.added_gutter_bg),
                 gutter_fg: Some(palette.added_gutter_fg),
-                emphasis: Some(palette.added_emphasis),
+                // No patch: the word-level emphasis rides on the line band, and
+                // a non-focused hunk has none.
+                emphasis: None,
             }
         }
     }
@@ -120,7 +123,8 @@ impl CellTint {
                 bg: None,
                 gutter_bg: Some(palette.removed_gutter_bg),
                 gutter_fg: Some(palette.removed_gutter_fg),
-                emphasis: Some(palette.removed_emphasis),
+                // No patch, as on the added side.
+                emphasis: None,
             }
         }
     }
@@ -546,24 +550,19 @@ mod tests {
         );
         assert_eq!(CellTint::plain().gutter_bg, None);
         assert_eq!(CellTint::plain().gutter_fg, None);
-        // The emphasis colour rides along on changed cells regardless of focus;
-        // context cells have nothing to emphasise.
+        // Under a banded palette the emphasis patch rides on the line band, so
+        // only the focused hunk carries one; non-focused and context cells have
+        // nothing to emphasise.
         assert_eq!(
             CellTint::added(true, &pal).emphasis,
             Some(theme::ADDED_EMPHASIS)
         );
-        assert_eq!(
-            CellTint::added(false, &pal).emphasis,
-            Some(theme::ADDED_EMPHASIS)
-        );
+        assert_eq!(CellTint::added(false, &pal).emphasis, None);
         assert_eq!(
             CellTint::removed(true, &pal).emphasis,
             Some(theme::REMOVED_EMPHASIS)
         );
-        assert_eq!(
-            CellTint::removed(false, &pal).emphasis,
-            Some(theme::REMOVED_EMPHASIS)
-        );
+        assert_eq!(CellTint::removed(false, &pal).emphasis, None);
         assert_eq!(CellTint::plain().emphasis, None);
     }
 
