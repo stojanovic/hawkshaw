@@ -1,7 +1,3 @@
-<p align="center">
-  <img src="assets/hawkshaw-hero-color.png" alt="hawkshaw: a focused, fullscreen, side-by-side git review tool" width="100%">
-</p>
-
 # hawkshaw
 
 A focused, fullscreen, **side-by-side** git review tool. `hawkshaw` walks you
@@ -12,6 +8,10 @@ index is staged exactly as you decided. You run `git commit` yourself.
 The scope stays narrow on purpose. There is no branch management, no log
 browsing, no sidebar. You read the change, you decide, you move on, with
 vim and `bat` muscle memory.
+
+<p align="center">
+  <img src="assets/hawkshaw-hero-color.png" alt="hawkshaw: a focused, fullscreen, side-by-side git review tool"     width="100%">
+</p>
 
 ## Why
 
