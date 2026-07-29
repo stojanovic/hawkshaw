@@ -22,6 +22,9 @@ pub fn stage_hunk(repo: &Repository, file: &FileEntry, hunk: &Hunk) -> Result<()
         FileStatus::Deleted => remove_path(repo, path),
         // Apply this hunk's patch to the index, working tree untouched.
         FileStatus::Modified => {
+            if hunk.raw_patch.is_empty() {
+                return add_path(repo, path);
+            }
             let patch = forward_patch(path, &hunk.raw_patch);
             apply(repo, &patch, ApplyLocation::Index)
         }
@@ -39,6 +42,9 @@ pub fn discard_hunk(repo: &Repository, file: &FileEntry, hunk: &Hunk) -> Result<
         FileStatus::Deleted => restore_from_head(repo, path),
         // Reverse-apply this hunk to the working tree.
         FileStatus::Modified => {
+            if hunk.raw_patch.is_empty() {
+                return restore_from_head(repo, path);
+            }
             let patch = reverse_patch(path, &hunk.raw_patch);
             apply(repo, &patch, ApplyLocation::WorkDir)
         }
@@ -65,6 +71,9 @@ pub fn unstage_hunk(repo: &Repository, file: &FileEntry, hunk: &Hunk) -> Result<
         FileStatus::Deleted => reset_index_to_head(repo, path),
         // Reverse-apply this hunk to the index.
         FileStatus::Modified => {
+            if hunk.raw_patch.is_empty() {
+                return reset_index_to_head(repo, path);
+            }
             let patch = reverse_patch(path, &hunk.raw_patch);
             apply(repo, &patch, ApplyLocation::Index)
         }

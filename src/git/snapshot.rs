@@ -48,6 +48,12 @@ fn build_tracked(repo: &Repository, path: &str, status: FileStatus) -> Result<Fi
     for patch in (0..diff.deltas().len()).filter_map(|i| Patch::from_diff(&diff, i).transpose()) {
         parse_patch(&patch?, &mut hunks)?;
     }
+    // Binary changes (and other changes without a textual patch, such as an
+    // empty-file deletion) still need a decision target in the UI. An empty
+    // raw patch marks this as a whole-file-only verdict for the apply layer.
+    if hunks.is_empty() {
+        hunks.push(non_text_hunk(status));
+    }
     Ok(FileEntry::new(path, status, hunks))
 }
 
@@ -57,17 +63,43 @@ fn build_untracked(repo: &Repository, path: &str) -> Result<FileEntry> {
     let workdir = repo
         .workdir()
         .context("repository has no working directory")?;
-    let bytes = std::fs::read(workdir.join(path))?;
-    let content = String::from_utf8_lossy(&bytes);
-    let rows: Vec<DiffRow> = content
-        .lines()
-        .enumerate()
-        .map(|(i, line)| DiffRow::added((i + 1) as u32, line))
-        .collect();
+    let path_on_disk = workdir.join(path);
+    // Reading a symlink with `fs::read` follows it. That fails with EISDIR for
+    // directory symlinks (common in pnpm's `node_modules`) and reads the target
+    // rather than the link Git will stage for file symlinks. Git stores the
+    // link target itself as the blob, so snapshot that text instead.
+    let metadata = std::fs::symlink_metadata(&path_on_disk)?;
+    let bytes = if metadata.file_type().is_symlink() {
+        std::fs::read_link(&path_on_disk)?
+            .as_os_str()
+            .as_encoded_bytes()
+            .to_vec()
+    } else {
+        std::fs::read(&path_on_disk)?
+    };
+    let rows: Vec<DiffRow> = if bytes.iter().take(8_000).any(|byte| *byte == 0) {
+        non_text_hunk(FileStatus::Untracked).rows
+    } else {
+        String::from_utf8_lossy(&bytes)
+            .lines()
+            .enumerate()
+            .map(|(i, line)| DiffRow::added((i + 1) as u32, line))
+            .collect()
+    };
     // Staging an untracked file uses `index.add_path`, not a patch, so the
     // raw patch is left empty here.
     let hunk = Hunk::new(0, 1, rows, String::new());
     Ok(FileEntry::new(path, FileStatus::Untracked, vec![hunk]))
+}
+
+fn non_text_hunk(status: FileStatus) -> Hunk {
+    let message = "[binary or non-text file — whole-file verdict only]";
+    let row = match status {
+        FileStatus::Untracked => DiffRow::added(1, message),
+        FileStatus::Deleted => DiffRow::removed(1, message),
+        FileStatus::Modified => DiffRow::modified(1, 1, message, message, Vec::new(), Vec::new()),
+    };
+    Hunk::new(0, 0, vec![row], String::new())
 }
 
 /// Parse every hunk of a single-file patch into [`Hunk`]s, reconstructing each

@@ -57,6 +57,27 @@ fn staging_both_hunks_sequentially_stages_the_whole_change() {
 }
 
 #[test]
+fn binary_change_can_be_staged_undone_and_discarded_as_a_whole_file() {
+    let s = Scratch::new();
+    s.write("image.bin", "\0original");
+    s.commit_all("init");
+    s.write("image.bin", "\0changed");
+    let repo = Repo::open(s.path()).unwrap();
+    let file = repo.snapshot().unwrap().into_iter().next().unwrap();
+    let hunk = &file.hunks[0];
+
+    repo.stage_hunk(&file, hunk).unwrap();
+    assert_eq!(s.index_content("image.bin").unwrap(), "\0changed");
+    assert_eq!(s.worktree("image.bin").unwrap(), "\0changed");
+
+    repo.unstage_hunk(&file, hunk).unwrap();
+    assert_eq!(s.index_content("image.bin").unwrap(), "\0original");
+
+    repo.discard_hunk(&file, hunk).unwrap();
+    assert_eq!(s.worktree("image.bin").unwrap(), "\0original");
+}
+
+#[test]
 fn staging_a_hunk_that_shifts_line_numbers_then_a_later_hunk() {
     // hunk 0 inserts lines (shifting hunk 1's position) to stress offset
     // handling when applying the second hunk to an already-modified index.
@@ -187,6 +208,60 @@ fn resnapshot_rereads_the_working_tree() {
         repo.stage_hunk(&file, hunk).unwrap();
     }
     assert!(repo.resnapshot().unwrap().is_empty());
+}
+
+#[test]
+fn ignore_file_appends_a_rooted_pattern_and_refreshes() {
+    let s = Scratch::new();
+    s.write("seed.txt", "seed\n");
+    s.commit_all("init");
+    s.write("tmp/report[1].png", "image");
+    let repo = Repo::open(s.path()).unwrap();
+    let file = repo.snapshot().unwrap().into_iter().next().unwrap();
+
+    let refreshed = repo.ignore(&file, false).unwrap();
+
+    assert!(!refreshed.iter().any(|entry| entry.path == file.path));
+    assert_eq!(
+        s.worktree(".gitignore").unwrap(),
+        "/tmp/report\\[1\\].png\n"
+    );
+}
+
+#[test]
+fn ignore_directory_preserves_existing_gitignore_and_refreshes() {
+    let s = Scratch::new();
+    s.write(".gitignore", "target/");
+    s.write("seed.txt", "seed\n");
+    s.commit_all("init");
+    s.write("artifacts/icons/logo.png", "image");
+    let repo = Repo::open(s.path()).unwrap();
+    let file = repo.snapshot().unwrap().into_iter().next().unwrap();
+
+    let refreshed = repo.ignore(&file, true).unwrap();
+
+    assert!(!refreshed.iter().any(|entry| entry.path == file.path));
+    assert_eq!(
+        s.worktree(".gitignore").unwrap(),
+        "target/\n/artifacts/icons/\n"
+    );
+}
+
+#[test]
+fn ignore_rejects_tracked_files_and_root_directory_requests() {
+    let s = modified_repo();
+    let repo = Repo::open(s.path()).unwrap();
+    let tracked = repo.snapshot().unwrap().into_iter().next().unwrap();
+    assert!(repo.ignore(&tracked, false).is_err());
+
+    s.write("root.tmp", "temporary");
+    let root = repo
+        .snapshot()
+        .unwrap()
+        .into_iter()
+        .find(|file| file.path == std::path::Path::new("root.tmp"))
+        .unwrap();
+    assert!(repo.ignore(&root, true).is_err());
 }
 
 #[test]

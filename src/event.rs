@@ -133,6 +133,10 @@ fn review(
         // --- refresh: re-read the working tree ---
         KeyCode::Char('r') => refresh(app, apply)?,
 
+        // Ignore an untracked file, or its containing directory, then refresh.
+        KeyCode::Char('i') => ignore_current(app, apply, false)?,
+        KeyCode::Char('I') => ignore_current(app, apply, true)?,
+
         // --- whole-file verdicts ---
         KeyCode::Char('Y') => {
             stage_remaining(app, apply)?;
@@ -203,6 +207,30 @@ fn copy_current_hunk(app: &mut App) {
 /// reset (they refer to the old snapshot); the file position is kept if valid.
 fn refresh(app: &mut App, apply: &dyn VerdictApply) -> Result<()> {
     let files = apply.resnapshot()?;
+    let prev_file = app.cur_file;
+    *app = App::new(files);
+    app.goto_file(prev_file);
+    Ok(())
+}
+
+fn ignore_current(app: &mut App, apply: &dyn VerdictApply, directory: bool) -> Result<()> {
+    let Some(file) = app.current_file() else {
+        return Ok(());
+    };
+    if file.status != crate::model::FileStatus::Untracked {
+        app.flash = Some("only untracked files can be ignored".to_string());
+        return Ok(());
+    }
+    if directory
+        && file
+            .path
+            .parent()
+            .is_none_or(|path| path.as_os_str().is_empty())
+    {
+        app.flash = Some("file is already at the repository root".to_string());
+        return Ok(());
+    }
+    let files = apply.ignore(file, directory)?;
     let prev_file = app.cur_file;
     *app = App::new(files);
     app.goto_file(prev_file);
@@ -375,6 +403,7 @@ mod tests {
         unstaged: RefCell<usize>,
         discarded_hunks: RefCell<usize>,
         discarded_files: RefCell<usize>,
+        ignored: RefCell<Vec<bool>>,
         resnapshot_to: Vec<FileEntry>,
         fail: bool,
     }
@@ -386,6 +415,7 @@ mod tests {
                 unstaged: RefCell::new(0),
                 discarded_hunks: RefCell::new(0),
                 discarded_files: RefCell::new(0),
+                ignored: RefCell::new(Vec::new()),
                 resnapshot_to: Vec::new(),
                 fail: false,
             }
@@ -422,6 +452,10 @@ mod tests {
             Ok(())
         }
         fn resnapshot(&self) -> Result<Vec<FileEntry>> {
+            Ok(self.resnapshot_to.clone())
+        }
+        fn ignore(&self, _file: &FileEntry, directory: bool) -> Result<Vec<FileEntry>> {
+            self.ignored.borrow_mut().push(directory);
             Ok(self.resnapshot_to.clone())
         }
     }
@@ -818,6 +852,30 @@ mod tests {
         let apply = FakeApply::new(); // resnapshot_to is empty
         dispatch(&mut app, &apply, key('r'), 20, 120).unwrap();
         assert!(app.files.is_empty());
+    }
+
+    #[test]
+    fn ignore_file_and_directory_refresh_the_view() {
+        let fresh = FileEntry::new(
+            ".gitignore",
+            FileStatus::Modified,
+            vec![Hunk::new(1, 1, many_rows(1), "p")],
+        );
+        for (key_code, directory) in [('i', false), ('I', true)] {
+            let mut app = app_two_files();
+            app.files[0].status = FileStatus::Untracked;
+            app.files[0].path = "tmp/a.txt".into();
+            let apply = FakeApply {
+                resnapshot_to: vec![fresh.clone()],
+                ..FakeApply::new()
+            };
+
+            dispatch(&mut app, &apply, key(key_code), 20, 120).unwrap();
+
+            assert_eq!(&*apply.ignored.borrow(), &[directory]);
+            assert_eq!(app.files.len(), 1);
+            assert_eq!(app.files[0].path.to_str(), Some(".gitignore"));
+        }
     }
 
     #[test]
