@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.1.0] - 2026-07-29
+## [0.1.0] - 2026-07-30
 
 First public release.
 
@@ -39,6 +39,9 @@ First public release.
 - Viewport virtualization, so only the visible window renders and 10k+ line
   diffs stay responsive.
 - Automatic exit with a summary once every hunk has a verdict.
+- A styled `--help` screen: a block-glyph wordmark on terminals wide enough to
+  hold it, keys grouped by how you work (read, decide, act), and colour that
+  steps aside for pipes, `NO_COLOR`, and dumb terminals.
 
 [Unreleased]: https://github.com/stojanovic/hawkshaw/compare/v0.1.0...HEAD
 [0.1.0]: https://github.com/stojanovic/hawkshaw/releases/tag/v0.1.0
