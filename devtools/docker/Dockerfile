@@ -30,6 +30,12 @@ ENV USE_BUILTIN_RIPGREP=0
 # Claude Code CLI
 RUN curl -fsSL https://claude.ai/install.sh | bash
 
+# hawkshaw, via the canonical install URL (301 to the script on GitHub), with
+# the binary pinned to a release tag so a rebuild can't silently move it. The
+# script verifies the tarball's SHA-256 and installs to /builder/.local/bin,
+# which is already on PATH.
+RUN curl -fsSL https://slobodan.me/hawkshaw/install.sh | VERSION=0.1.0 sh
+
 # Rust toolchain pinned to 1.96.0 (rustc + cargo). rustup auto-detects the host
 # arch, so this covers both the arm64 and amd64 bases. --no-modify-path because
 # cargo's bin dir is put on PATH explicitly below — the rustup shell-rc edit
