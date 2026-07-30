@@ -1,9 +1,10 @@
 # hawkshaw
 
-A focused, fullscreen, **side-by-side** git review tool. `hawkshaw` walks you
-through the *unstaged* changes in a working tree, one file at a time, and lets
-you render a verdict on every **hunk** before you commit. When it exits, the
-index is staged exactly as you decided. You run `git commit` yourself.
+A focused, fullscreen, **side-by-side** git review tool for your terminal.
+`hawkshaw` walks you through the *unstaged* changes in a working tree, one file
+at a time, and lets you render a verdict on every **hunk** before you commit.
+When it exits, the index is staged exactly as you decided. You run
+`git commit` yourself.
 
 The scope stays narrow on purpose. There is no branch management, no log
 browsing, no sidebar. You read the change, you decide, you move on, with
