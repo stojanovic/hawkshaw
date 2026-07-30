@@ -15,18 +15,17 @@ vim and `bat` muscle memory.
 
 ## Why
 
-AI-assisted coding produces diffs too long to skim, and somebody still has to
-read every line of them. The terminal tools that already exist pull in two
+I review a lot of AI-generated code. You do the same. The terminal tools that already exist pull in two
 directions. Full git clients like lazygit and gitui do everything, so they put
 a busy general-purpose interface between you and the code. `git diff` and
-`git add -p` do too little: no real scrolling, no fullscreen reading mode.
+`git add -p` do too little: no real scrolling, no fullscreen reading mode. And their keyboard navigation is not great.
 
 hawkshaw takes one job. It puts a large diff in front of you, hunk by hunk, and
 keeps the interface out of the way while you work through it.
 
 ## Install
 
-### Prebuilt binary (recommended)
+### Prebuilt binary
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/stojanovic/hawkshaw/main/install.sh | sh
@@ -37,8 +36,10 @@ arm64), downloads the matching binary from the latest GitHub release, verifies
 its SHA-256 against the release checksums before installing anything, and puts
 `hawkshaw` in `~/.local/bin` (or `/usr/local/bin` when run as root).
 
-For a reproducible build — in a Dockerfile, for example — pin both the script
-and the binary to the same tag, so nothing moves underneath you:
+### Docker (recommended)
+
+Running hawkshaw in Docker is the recommended setup. Pin both the script and
+the binary to the same tag, so nothing moves underneath you:
 
 ```dockerfile
 RUN curl -fsSL https://github.com/stojanovic/hawkshaw/releases/download/v0.1.0/install.sh \
@@ -198,6 +199,20 @@ highlighting, and `similar` does line pairing and intra-line change detection.
 
 The crate splits into a thin binary and a fully testable library. CI enforces
 **100% line and function coverage**.
+
+## The name
+
+I built hawkshaw (no, Claude Code and Codex built it) while working on
+[Competitor Tracker](https://competitortracker.io), an app that tracks your
+competitors and sends you a list of the most important changes every Monday.
+Competitor Tracker speaks in a film-noir detective voice, so the same noir
+detective theme carried over to this tool.
+
+*Hawkshaw* is an old slang word for a detective. It goes back to the detective
+character Hawkshaw in Tom Taylor's 1863 play *The Ticket-of-Leave Man*, and it
+later titled Gus Mager's early twentieth-century newspaper comic strip
+*Hawkshaw the Detective*. Of all the noir-detective names on the shortlist,
+this one sounds good, types easily, sticks in memory, and is unique enough.
 
 ## Contributing
 
