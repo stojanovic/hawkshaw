@@ -725,6 +725,15 @@ mod tests {
     }
 
     #[test]
+    fn capital_dd_chord_is_a_no_op_without_a_file() {
+        let mut app = App::new(vec![]);
+        let apply = FakeApply::new();
+        dispatch(&mut app, &apply, key('D'), 20, 120).unwrap();
+        dispatch(&mut app, &apply, key('D'), 20, 120).unwrap();
+        assert_eq!(app.mode, Mode::Review); // never entered confirm
+    }
+
+    #[test]
     fn capital_dd_chord_discards_the_whole_file() {
         let mut app = app_two_files();
         let apply = FakeApply::new();

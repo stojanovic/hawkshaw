@@ -16,13 +16,24 @@ pub fn snapshot(repo: &Repository) -> Result<Vec<FileEntry>> {
     let mut opts = StatusOptions::new();
     opts.include_untracked(true)
         .recurse_untracked_dirs(true)
-        .include_ignored(false);
+        .include_ignored(false)
+        // A submodule is another repository: its changes are reviewed there,
+        // not as a file of this one (git would stage only a commit pointer).
+        .exclude_submodules(true);
     let statuses = repo.statuses(Some(&mut opts))?;
 
     let mut entries = Vec::new();
     for st in statuses.iter() {
         let status = st.status();
         let Ok(path) = st.path() else { continue };
+        // libgit2 does not recurse into an untracked directory that is itself a
+        // git repository (e.g. a submodule cloned but not yet committed); it
+        // reports the directory as one entry, with a trailing slash. It has no
+        // file content to review, so leave it out rather than reading a
+        // directory as a file.
+        if path.ends_with('/') {
+            continue;
+        }
         if status.is_wt_new() {
             entries.push(build_untracked(repo, path)?);
         } else if status.is_wt_deleted() {

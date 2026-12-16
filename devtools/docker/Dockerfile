@@ -34,7 +34,7 @@ RUN curl -fsSL https://claude.ai/install.sh | bash
 # the binary pinned to a release tag so a rebuild can't silently move it. The
 # script verifies the tarball's SHA-256 and installs to /builder/.local/bin,
 # which is already on PATH.
-RUN curl -fsSL https://slobodan.me/hawkshaw/install.sh | VERSION=0.1.0 sh
+RUN curl -fsSL https://slobodan.me/hawkshaw/install.sh | VERSION=0.1.1 sh
 
 # Rust toolchain pinned to 1.96.0 (rustc + cargo). rustup auto-detects the host
 # arch, so this covers both the arm64 and amd64 bases. --no-modify-path because

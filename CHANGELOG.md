@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-16
+
+### Fixed
+
+- Running from a sub-directory of a repository now works, as with `git`,
+  instead of failing with "could not find repository at '.'".
+- A repository containing a git submodule no longer fails with "Is a directory
+  (os error 21)". Submodules, including a cloned one that is not yet
+  committed, are left out of the review: their changes belong to their own
+  repository.
+
 ## [0.1.0] - 2026-07-30
 
 First public release.
@@ -43,5 +54,6 @@ First public release.
   hold it, keys grouped by how you work (read, decide, act), and colour that
   steps aside for pipes, `NO_COLOR`, and dumb terminals.
 
-[Unreleased]: https://github.com/stojanovic/hawkshaw/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/stojanovic/hawkshaw/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/stojanovic/hawkshaw/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/stojanovic/hawkshaw/releases/tag/v0.1.0

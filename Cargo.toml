@@ -1,6 +1,6 @@
 [package]
 name = "hawkshaw"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 description = "Focused, fullscreen, side-by-side git review tool for reviewing unstaged changes hunk by hunk"
 license = "MIT"
