@@ -307,8 +307,21 @@ fn global_excludesfile_files_are_excluded() {
 
 #[test]
 fn open_rejects_a_non_repo_directory() {
+    // The search walks upward, so a temp dir inside some repository would be
+    // found as part of it. Bound the search at the temp dir itself.
     let dir = tempfile::tempdir().unwrap();
-    assert!(Repo::open(dir.path()).is_err());
+    let start = dir.path().join("work/deeper");
+    std::fs::create_dir_all(&start).unwrap();
+    assert!(Repo::open_within(&start, dir.path()).is_err());
+}
+
+#[test]
+fn open_within_still_finds_a_repository_below_the_ceiling() {
+    let s = Scratch::new();
+    s.write("nested/a.txt", "one\n");
+    s.commit_all("init");
+    let repo = Repo::open_within(s.path().join("nested"), s.path().parent().unwrap());
+    assert!(repo.is_ok());
 }
 
 #[test]

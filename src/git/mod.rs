@@ -12,7 +12,7 @@ mod snapshot;
 use std::path::Path;
 
 use anyhow::{bail, Context, Result};
-use git2::Repository;
+use git2::{Repository, RepositoryOpenFlags};
 
 use crate::model::{FileEntry, Hunk};
 
@@ -25,7 +25,18 @@ impl Repo {
     /// Open the repository containing `path`, searching upward from it the way
     /// `git` does, so hawkshaw works from any sub-directory of the work tree.
     pub fn open<P: AsRef<Path>>(path: P) -> Result<Repo> {
-        let inner = Repository::discover(path)?;
+        Repo::open_ext(path, &[])
+    }
+
+    /// [`Repo::open`], but the upward search never enters `ceiling` or any
+    /// directory above it (git's `GIT_CEILING_DIRECTORIES`). Lets a test say
+    /// "not a repository" without depending on where its temp dir lives.
+    pub fn open_within<P: AsRef<Path>>(path: P, ceiling: &Path) -> Result<Repo> {
+        Repo::open_ext(path, &[ceiling])
+    }
+
+    fn open_ext<P: AsRef<Path>>(path: P, ceilings: &[&Path]) -> Result<Repo> {
+        let inner = Repository::open_ext(path, RepositoryOpenFlags::empty(), ceilings)?;
         // Load the user's global ignore rules once, up front, so every snapshot
         // (initial and refresh) excludes the same files git would.
         excludes::load_global(&inner)?;
