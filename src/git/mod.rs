@@ -22,9 +22,10 @@ pub struct Repo {
 }
 
 impl Repo {
-    /// Open the repository at (or above) `path`.
+    /// Open the repository containing `path`, searching upward from it the way
+    /// `git` does, so hawkshaw works from any sub-directory of the work tree.
     pub fn open<P: AsRef<Path>>(path: P) -> Result<Repo> {
-        let inner = Repository::open(path)?;
+        let inner = Repository::discover(path)?;
         // Load the user's global ignore rules once, up front, so every snapshot
         // (initial and refresh) excludes the same files git would.
         excludes::load_global(&inner)?;

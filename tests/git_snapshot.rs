@@ -336,3 +336,83 @@ fn deleted_binary_file_produces_a_whole_file_hunk() {
         .unwrap()
         .contains("whole-file verdict"));
 }
+
+#[test]
+fn opens_the_repository_from_a_sub_directory() {
+    let s = Scratch::new();
+    s.write("a.txt", "one\n");
+    s.write("nested/deeper/b.txt", "two\n");
+    s.commit_all("init");
+    s.write("a.txt", "ONE\n");
+    s.write("nested/deeper/new.txt", "fresh\n");
+
+    let repo = Repo::open(s.path().join("nested/deeper")).unwrap();
+    let paths = paths_of(&repo.snapshot().unwrap());
+    // Paths stay relative to the work-tree root, and the whole tree is in
+    // scope, exactly as `git status` reports it from a sub-directory.
+    assert!(paths.contains(&"a.txt".to_string()), "{paths:?}");
+    assert!(
+        paths.contains(&"nested/deeper/new.txt".to_string()),
+        "{paths:?}"
+    );
+}
+
+/// Make `rel` a nested git repository holding one committed file.
+fn nested_repo(s: &Scratch, rel: &str, contents: &str) -> git2::Repository {
+    let inner = git2::Repository::init(s.path().join(rel)).unwrap();
+    commit_in(&inner, "logo.svg", contents);
+    inner
+}
+
+fn commit_in(repo: &git2::Repository, file: &str, contents: &str) {
+    std::fs::write(repo.workdir().unwrap().join(file), contents).unwrap();
+    let mut index = repo.index().unwrap();
+    index.add_path(std::path::Path::new(file)).unwrap();
+    index.write().unwrap();
+    let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let sig = git2::Signature::now("T", "t@example.com").unwrap();
+    let parent = repo.head().ok().and_then(|h| h.peel_to_commit().ok());
+    let parents: Vec<&git2::Commit> = parent.iter().collect();
+    repo.commit(Some("HEAD"), &sig, &sig, "c", &tree, &parents)
+        .unwrap();
+}
+
+#[test]
+fn skips_an_untracked_nested_repository() {
+    let s = Scratch::new();
+    s.write("a.txt", "one\n");
+    s.commit_all("init");
+    s.write("a.txt", "ONE\n");
+    // A cloned-but-uncommitted submodule: git reports it as `?? brand/`.
+    nested_repo(&s, "brand", "<svg/>\n");
+
+    let repo = Repo::open(s.path()).unwrap();
+    let paths = paths_of(&repo.snapshot().unwrap());
+    assert_eq!(paths, vec!["a.txt".to_string()]);
+}
+
+#[test]
+fn skips_a_committed_submodule_with_new_commits() {
+    let s = Scratch::new();
+    s.write("a.txt", "one\n");
+    s.commit_all("init");
+    let inner = nested_repo(&s, "brand", "<svg/>\n");
+    // Record `brand` as a gitlink (mode 160000), as `git submodule add` does.
+    let head = inner.head().unwrap().target().unwrap();
+    let mut index = s.repo.index().unwrap();
+    let mut gitlink = index.get_path(std::path::Path::new("a.txt"), 0).unwrap();
+    gitlink.path = b"brand".to_vec();
+    gitlink.mode = 0o160000;
+    gitlink.id = head;
+    gitlink.flags = 5; // path length, no stage bits
+    index.add(&gitlink).unwrap();
+    index.write().unwrap();
+    s.commit_all("add submodule");
+    s.write("a.txt", "ONE\n");
+    // Move the submodule on: git reports `modified: brand (new commits)`.
+    commit_in(&inner, "logo.svg", "<svg></svg>\n");
+
+    let repo = Repo::open(s.path()).unwrap();
+    let paths = paths_of(&repo.snapshot().unwrap());
+    assert_eq!(paths, vec!["a.txt".to_string()]);
+}

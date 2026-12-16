@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Running from a sub-directory of a repository now works, as with `git`,
+  instead of failing with "could not find repository at '.'".
+- A repository containing a git submodule no longer fails with "Is a directory
+  (os error 21)". Submodules, including a cloned one that is not yet
+  committed, are left out of the review: their changes belong to their own
+  repository.
+
 ## [0.1.0] - 2026-07-30
 
 First public release.
