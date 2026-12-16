@@ -43,8 +43,8 @@ Running hawkshaw in Docker is the recommended setup. Pin both the script and
 the binary to the same tag, so nothing moves underneath you:
 
 ```dockerfile
-RUN curl -fsSL https://github.com/stojanovic/hawkshaw/releases/download/v0.1.0/install.sh \
-  | VERSION=0.1.0 PREFIX=/usr/local sh
+RUN curl -fsSL https://github.com/stojanovic/hawkshaw/releases/download/v0.1.1/install.sh \
+  | VERSION=0.1.1 PREFIX=/usr/local sh
 ```
 
 ### From source
