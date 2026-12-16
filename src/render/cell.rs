@@ -716,4 +716,17 @@ mod tests {
             .iter()
             .all(|s| s.style.fg == Some(pal.added)));
     }
+
+    #[test]
+    fn emphasis_without_a_line_band_adds_no_patch() {
+        // The banded themes only set `emphasis` on a banded line, but a tint
+        // with an emphasis and no band must not paint a lone patch either.
+        let pal = Palette::default();
+        let tint = CellTint {
+            emphasis: Some(pal.added_emphasis),
+            ..CellTint::plain()
+        };
+        let style = char_style(0, tint, &[], &[ModelSpan::new(0, 1)], &pal);
+        assert_eq!(style.bg, None);
+    }
 }
