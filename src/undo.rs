@@ -2,12 +2,12 @@
 //!
 //! Staging and skipping push a reversible [`UndoEntry`] onto `app.undo_stack`;
 //! `u` pops the most recent and reverses it — unstaging in git for a stage,
-//! resetting the verdict for a skip — then moves the cursor back to that hunk.
+//! resetting the verdict for a skip, bringing back a settled conflict — then moves the cursor back to that hunk.
 //! Discards are destructive and confirmed; they are intentionally not recorded.
 
 use anyhow::Result;
 
-use crate::git::VerdictApply;
+use crate::git::{Resolution, VerdictApply};
 use crate::model::{App, UndoEffect, UndoEntry, Verdict};
 
 /// Record that the current hunk was just staged (reversible by unstaging).
@@ -36,6 +36,17 @@ pub fn record_skip_at(app: &mut App, file_idx: usize, hunk_idx: usize, prev_verd
     );
 }
 
+/// Record that the current hunk's conflict was just settled.
+pub fn record_resolve(app: &mut App, resolution: Resolution) {
+    push(
+        app,
+        app.cur_file,
+        app.cur_hunk,
+        Verdict::Pending,
+        UndoEffect::Unresolve(resolution),
+    );
+}
+
 fn push(
     app: &mut App,
     file_idx: usize,
@@ -55,13 +66,22 @@ fn push(
 pub fn undo_last(app: &mut App, apply: &dyn VerdictApply) -> Result<()> {
     // Peek, not pop: if the git reversal fails, the entry stays on the stack so
     // the undo remains retryable and the stack keeps matching reality.
-    let Some(entry) = app.undo_stack.last().copied() else {
+    let Some(entry) = app.undo_stack.last().cloned() else {
         return Ok(());
     };
-    if entry.effect == UndoEffect::Unstage {
-        let file = &app.files[entry.file_idx];
-        let hunk = &file.hunks[entry.hunk_idx];
-        apply.unstage_hunk(file, hunk)?;
+    let file = &app.files[entry.file_idx];
+    match &entry.effect {
+        UndoEffect::Unstage => apply.unstage_hunk(file, &file.hunks[entry.hunk_idx])?,
+        UndoEffect::ResetVerdictOnly => {}
+        UndoEffect::Unresolve(resolution) => {
+            // Most likely the file was edited in the meantime: worth a message,
+            // not the end of the session.
+            let refusal = apply.unresolve(file, resolution).err();
+            app.flash = refusal.map(|error| error.to_string());
+            if app.flash.is_some() {
+                return Ok(());
+            }
+        }
     }
     app.undo_stack.pop();
     app.files[entry.file_idx].hunks[entry.hunk_idx].verdict = entry.prev_verdict;
@@ -104,6 +124,10 @@ mod tests {
             if self.fail {
                 anyhow::bail!("unstage failed");
             }
+            Ok(())
+        }
+        fn unresolve(&self, _f: &FileEntry, _r: &Resolution) -> Result<()> {
+            anyhow::ensure!(!self.fail, "unresolve failed");
             Ok(())
         }
         fn resnapshot(&self) -> Result<Vec<FileEntry>> {
@@ -203,5 +227,24 @@ mod tests {
         // The entry is kept so the undo can be retried; verdict is unchanged.
         assert_eq!(app.undo_stack.len(), 1);
         assert_eq!(app.files[0].hunks[0].verdict, Verdict::Staged);
+    }
+
+    #[test]
+    fn a_refused_unresolve_is_a_message_and_stays_undoable() {
+        let mut app = app();
+        record_resolve(&mut app, Resolution::default());
+        app.files[0].hunks[0].verdict = Verdict::Resolved;
+        let mut apply = FakeApply::new();
+        apply.fail = true;
+        undo_last(&mut app, &apply).unwrap();
+        assert_eq!(app.flash.as_deref(), Some("unresolve failed"));
+        assert_eq!(app.files[0].hunks[0].verdict, Verdict::Resolved);
+        assert_eq!(app.undo_stack.len(), 1);
+
+        // Once whatever was in the way is gone, the same undo goes through.
+        apply.fail = false;
+        undo_last(&mut app, &apply).unwrap();
+        assert!(app.files[0].hunks[0].verdict.is_pending());
+        assert!(app.undo_stack.is_empty());
     }
 }

@@ -20,6 +20,7 @@ const HELP: &[&str] = &[
     "  y / n        stage / skip hunk",
     "  Y / N        stage / skip whole file",
     "  dd / DD      discard hunk / file   (confirm)",
+    "  1 / 2 / 3    conflict: keep ours / theirs / both",
     "  u            undo last verdict",
     "  c            copy file + hunk to clipboard",
     "  i / I        ignore untracked file / containing directory",
@@ -106,6 +107,7 @@ mod tests {
         assert!(text.contains("help"));
         assert!(text.contains("stage / skip hunk"));
         assert!(text.contains("undo last verdict"));
+        assert!(text.contains("keep ours / theirs / both"));
     }
 
     #[test]

@@ -205,6 +205,7 @@ const KEY_GROUPS: &[(&str, &[&str])] = &[
             "y / n      stage / skip the current hunk",
             "Y / N      stage / skip the rest of the file",
             "dd / DD    discard the hunk / the whole file (confirms)",
+            "1 / 2 / 3  in a conflict: keep ours / theirs / both",
             "u          undo the last verdict",
         ],
     ),

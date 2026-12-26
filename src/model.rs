@@ -11,6 +11,7 @@ use std::path::PathBuf;
 use serde::Deserialize;
 
 use crate::config::Config;
+use crate::git::Resolution;
 use crate::theme::{Palette, Theme};
 
 /// The git status of a file in scope for review. Already-staged files are out
@@ -20,6 +21,8 @@ pub enum FileStatus {
     Modified,
     Untracked,
     Deleted,
+    /// Left unmerged by a merge, rebase, cherry-pick, or stash pop.
+    Conflicted,
 }
 
 /// The decision recorded against a single hunk.
@@ -29,6 +32,8 @@ pub enum Verdict {
     Staged,
     Skipped,
     Discarded,
+    /// A conflict that was settled.
+    Resolved,
 }
 
 impl Verdict {
@@ -371,20 +376,23 @@ pub struct VerdictCounts {
     pub staged: usize,
     pub skipped: usize,
     pub discarded: usize,
+    pub resolved: usize,
 }
 
 /// How a recorded verdict is reversed by undo.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UndoEffect {
     /// A stage happened; reverse it in git (status-dependent) on undo.
     Unstage,
     /// A skip happened; only the verdict needs resetting, no git effect.
     ResetVerdictOnly,
+    /// A conflict was settled; bring it back.
+    Unresolve(Resolution),
 }
 
 /// One reversible verdict: enough to restore the hunk's prior verdict and undo
 /// its git effect (pseudocode §5).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UndoEntry {
     pub file_idx: usize,
     pub hunk_idx: usize,
@@ -458,6 +466,18 @@ impl App {
         self.view_pref = config.view;
         self.theme = config.theme;
         self.palette = config.theme.palette();
+    }
+
+    /// Swap in a fresh snapshot, keeping the file position if it is still valid
+    /// and the user's theme and view. Verdicts and the undo stack refer to the
+    /// old snapshot, so they are dropped.
+    pub fn reload(&mut self, files: Vec<FileEntry>) {
+        let prev = std::mem::replace(self, App::new(files));
+        self.view = prev.view;
+        self.view_pref = prev.view_pref;
+        self.theme = prev.theme;
+        self.palette = prev.palette;
+        self.goto_file(prev.cur_file);
     }
 
     /// Resolve the effective `view` from the preference and current body
@@ -571,6 +591,7 @@ impl App {
                     Verdict::Staged => c.staged += 1,
                     Verdict::Skipped => c.skipped += 1,
                     Verdict::Discarded => c.discarded += 1,
+                    Verdict::Resolved => c.resolved += 1,
                 }
             }
         }
@@ -583,7 +604,7 @@ impl App {
     /// "reviewed", so it does not finish on its own).
     pub fn all_reviewed(&self) -> bool {
         let c = self.verdict_counts();
-        let total = c.pending + c.staged + c.skipped + c.discarded;
+        let total = c.pending + c.staged + c.skipped + c.discarded + c.resolved;
         total > 0 && c.pending == 0
     }
 }
@@ -883,7 +904,8 @@ mod tests {
                 pending: 1,
                 staged: 1,
                 skipped: 1,
-                discarded: 1
+                discarded: 1,
+                resolved: 0
             }
         );
     }

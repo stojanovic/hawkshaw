@@ -2,10 +2,11 @@
 //! writing verdicts back to the index and working tree.
 //!
 //! Wraps `git2` (libgit2). The spec scopes hawkshaw to **unstaged** work only:
-//! modified, untracked, and deleted files; already-staged files are ignored
-//! entirely.
+//! modified, untracked, deleted, and conflicted files; already-staged files are
+//! ignored entirely.
 
 mod apply;
+mod conflict;
 mod excludes;
 mod snapshot;
 
@@ -15,6 +16,8 @@ use anyhow::{bail, Context, Result};
 use git2::{Repository, RepositoryOpenFlags};
 
 use crate::model::{FileEntry, Hunk};
+
+pub use conflict::{Choice, Resolution};
 
 /// A handle to an opened git repository.
 pub struct Repo {
@@ -43,8 +46,8 @@ impl Repo {
         Ok(Repo { inner })
     }
 
-    /// Snapshot the working tree: the unstaged modified, untracked, and deleted
-    /// files, each parsed into hunks. See [`snapshot::snapshot`].
+    /// Snapshot the working tree: the conflicted, unstaged modified, untracked,
+    /// and deleted files, each parsed into hunks. See [`snapshot::snapshot`].
     pub fn snapshot(&self) -> Result<Vec<FileEntry>> {
         snapshot::snapshot(&self.inner)
     }
@@ -136,6 +139,15 @@ pub trait VerdictApply {
     fn ignore(&self, _file: &FileEntry, _directory: bool) -> Result<Vec<FileEntry>> {
         bail!("ignore is not supported by this verdict sink")
     }
+    /// Settle conflict `hunk_idx` of `file` in the working tree, and stage the
+    /// file once no conflict is left in it.
+    fn resolve(&self, _file: &FileEntry, _hunk_idx: usize, _choice: Choice) -> Result<Resolution> {
+        bail!("resolving conflicts is not supported by this verdict sink")
+    }
+    /// Reverse a previous `resolve` (for undo).
+    fn unresolve(&self, _file: &FileEntry, _resolution: &Resolution) -> Result<()> {
+        bail!("resolving conflicts is not supported by this verdict sink")
+    }
 }
 
 impl VerdictApply for Repo {
@@ -156,6 +168,12 @@ impl VerdictApply for Repo {
     }
     fn ignore(&self, file: &FileEntry, directory: bool) -> Result<Vec<FileEntry>> {
         Repo::ignore(self, file, directory)
+    }
+    fn resolve(&self, file: &FileEntry, hunk_idx: usize, choice: Choice) -> Result<Resolution> {
+        conflict::resolve(&self.inner, file, hunk_idx, choice)
+    }
+    fn unresolve(&self, file: &FileEntry, resolution: &Resolution) -> Result<()> {
+        conflict::unresolve(&self.inner, file, resolution)
     }
 }
 
@@ -198,6 +216,11 @@ mod tests {
             err.to_string().contains("not supported"),
             "unexpected message: {err}"
         );
+        // Likewise for conflicts.
+        let err = sink.resolve(&file, 0, Choice::Ours).unwrap_err();
+        assert!(err.to_string().contains("not supported"));
+        let err = sink.unresolve(&file, &Resolution::default()).unwrap_err();
+        assert!(err.to_string().contains("not supported"));
 
         // The required methods are inert here; call them so this stand-in sink
         // is fully exercised rather than becoming uncovered itself.

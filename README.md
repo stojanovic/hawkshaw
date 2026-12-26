@@ -43,8 +43,8 @@ Running hawkshaw in Docker is the recommended setup. Pin both the script and
 the binary to the same tag, so nothing moves underneath you:
 
 ```dockerfile
-RUN curl -fsSL https://github.com/stojanovic/hawkshaw/releases/download/v0.1.1/install.sh \
-  | VERSION=0.1.1 PREFIX=/usr/local sh
+RUN curl -fsSL https://github.com/stojanovic/hawkshaw/releases/download/v0.2.0/install.sh \
+  | VERSION=0.2.0 PREFIX=/usr/local sh
 ```
 
 ### From source
@@ -68,8 +68,8 @@ Run it inside a git repository:
 hawkshaw
 ```
 
-It snapshots the working tree at launch, taking modified, untracked, and
-deleted files. Anything already staged is out of scope. The first file opens
+It snapshots the working tree at launch, taking modified, untracked, deleted,
+and [conflicted](#merge-conflicts) files. Anything already staged is out of scope. The first file opens
 fullscreen, and your verdicts hit the index as you make them.
 
 The layout follows the terminal width by default: side-by-side at **120
@@ -105,6 +105,7 @@ hawkshaw --version
 | `Y` / `N` | stage / skip every remaining hunk in the file |
 | `dd` | discard the current hunk (confirm) |
 | `DD` | discard the whole file back to HEAD (confirm) |
+| `1` / `2` / `3` | in a conflict: keep ours / theirs / both |
 | `u` | undo the last verdict |
 | `c` | copy the file path and current hunk (as a diff) to the clipboard |
 | `r` | refresh (re-read git status) |
@@ -124,6 +125,33 @@ to paste into an AI assistant when you want a second opinion on the change. It
 writes through the OSC 52 terminal escape, so the system clipboard picks it up
 even over SSH, on terminals that support it: iTerm2, kitty, WezTerm, Alacritty,
 foot, and tmux with `set-clipboard on`.
+
+## Merge conflicts
+
+When a merge, rebase, cherry-pick, or stash pop stops on conflicts, run
+`hawkshaw` in the middle of it. Conflicted files come first, one hunk per
+conflict, with **our** side on the left (or as `-` lines) and **their** side on
+the right (or as `+` lines), each headed by the name git gave it.
+
+| Keys | Action |
+|------|--------|
+| `1` | keep our side |
+| `2` | keep their side |
+| `3` | keep both, ours first |
+| `n` / `N` | leave this conflict / the rest of the file for later |
+| `u` | undo: the conflict markers come back |
+
+Each choice rewrites that conflict in the file at once. When the last one in a
+file is settled, hawkshaw stages the file, as `git add` would. It never commits:
+finish with `git commit`, `git rebase --continue`, or whatever git asks for.
+
+For a mix of the two sides, edit the file in your editor and press `r`. A
+conflicted file without markers takes `y` to accept it as it is on disk. The same
+whole-file view covers binary files, and files that one side deleted, where `1`
+and `2` keep or delete the file.
+
+During a rebase git swaps the names: "ours" is the branch you are rebasing onto,
+"theirs" is your own commit. The name beside each side tells you which is which.
 
 ## Presentation
 

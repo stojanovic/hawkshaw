@@ -8,8 +8,8 @@
 use anyhow::Result;
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
-use crate::git::VerdictApply;
-use crate::model::{App, Mode, PendingAction, Verdict};
+use crate::git::{Choice, VerdictApply};
+use crate::model::{App, FileStatus, Mode, PendingAction, Verdict};
 
 /// What a key press means for the event loop.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -63,6 +63,19 @@ fn review(
     let page = body_height.max(1);
 
     match key.code {
+        // --- conflicts: pick a side; `y` only accepts a file without markers.
+        //     Staging a region or discarding has no meaning here, so say what
+        //     does rather than do nothing. ---
+        KeyCode::Char('1') => resolve_current(app, apply, Choice::Ours),
+        KeyCode::Char('2') => resolve_current(app, apply, Choice::Theirs),
+        KeyCode::Char('3') => resolve_current(app, apply, Choice::Both),
+        KeyCode::Char('y' | 'Y') if in_conflict(app) => {
+            resolve_current(app, apply, Choice::Working)
+        }
+        KeyCode::Char('d' | 'D') if in_conflict(app) && !ctrl => {
+            app.flash = Some("conflicts are not discarded: 1 ours, 2 theirs, 3 both".to_string());
+        }
+
         // --- within-file scroll (vim-style) ---
         KeyCode::Char('j') | KeyCode::Down => app.scroll += 1,
         KeyCode::Char('k') | KeyCode::Up => app.scroll = app.scroll.saturating_sub(1),
@@ -187,6 +200,29 @@ fn review(
     Ok(Outcome::Continue)
 }
 
+/// Whether the current file is conflicted.
+fn in_conflict(app: &App) -> bool {
+    app.current_file()
+        .is_some_and(|file| file.status == FileStatus::Conflicted)
+}
+
+/// Settle the current conflict, if it is still pending. A refusal (the file was
+/// edited meanwhile, the choice makes no sense here) changed nothing, so it is
+/// shown as a message and the session goes on.
+fn resolve_current(app: &mut App, apply: &dyn VerdictApply, choice: Choice) {
+    if !in_conflict(app) || !pending_here(app) {
+        return;
+    }
+    match apply.resolve(&app.files[app.cur_file], app.cur_hunk, choice) {
+        Ok(resolution) => {
+            set_current(app, Verdict::Resolved);
+            crate::undo::record_resolve(app, resolution);
+            app.advance();
+        }
+        Err(error) => app.flash = Some(error.to_string()),
+    }
+}
+
 /// Whether the focused hunk is still awaiting a decision.
 fn pending_here(app: &App) -> bool {
     current_verdict(app).is_some_and(|v| v.is_pending())
@@ -206,10 +242,7 @@ fn copy_current_hunk(app: &mut App) {
 /// Re-read the working tree, rebuilding the app. Indices and the undo stack are
 /// reset (they refer to the old snapshot); the file position is kept if valid.
 fn refresh(app: &mut App, apply: &dyn VerdictApply) -> Result<()> {
-    let files = apply.resnapshot()?;
-    let prev_file = app.cur_file;
-    *app = App::new(files);
-    app.goto_file(prev_file);
+    app.reload(apply.resnapshot()?);
     Ok(())
 }
 
@@ -217,7 +250,7 @@ fn ignore_current(app: &mut App, apply: &dyn VerdictApply, directory: bool) -> R
     let Some(file) = app.current_file() else {
         return Ok(());
     };
-    if file.status != crate::model::FileStatus::Untracked {
+    if file.status != FileStatus::Untracked {
         app.flash = Some("only untracked files can be ignored".to_string());
         return Ok(());
     }
@@ -231,9 +264,7 @@ fn ignore_current(app: &mut App, apply: &dyn VerdictApply, directory: bool) -> R
         return Ok(());
     }
     let files = apply.ignore(file, directory)?;
-    let prev_file = app.cur_file;
-    *app = App::new(files);
-    app.goto_file(prev_file);
+    app.reload(files);
     Ok(())
 }
 
@@ -394,6 +425,7 @@ fn advance_file(app: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::git::Resolution;
     use crate::model::{DiffRow, FileEntry, FileStatus, Hunk};
     use std::cell::RefCell;
 
@@ -404,6 +436,7 @@ mod tests {
         discarded_hunks: RefCell<usize>,
         discarded_files: RefCell<usize>,
         ignored: RefCell<Vec<bool>>,
+        resolved: RefCell<Vec<(usize, Choice)>>,
         resnapshot_to: Vec<FileEntry>,
         fail: bool,
     }
@@ -416,6 +449,7 @@ mod tests {
                 discarded_hunks: RefCell::new(0),
                 discarded_files: RefCell::new(0),
                 ignored: RefCell::new(Vec::new()),
+                resolved: RefCell::new(Vec::new()),
                 resnapshot_to: Vec::new(),
                 fail: false,
             }
@@ -457,6 +491,13 @@ mod tests {
         fn ignore(&self, _file: &FileEntry, directory: bool) -> Result<Vec<FileEntry>> {
             self.ignored.borrow_mut().push(directory);
             Ok(self.resnapshot_to.clone())
+        }
+        fn resolve(&self, _f: &FileEntry, hunk: usize, choice: Choice) -> Result<Resolution> {
+            if self.fail {
+                anyhow::bail!("resolve failed");
+            }
+            self.resolved.borrow_mut().push((hunk, choice));
+            Ok(Resolution::default())
         }
     }
 
@@ -1058,5 +1099,91 @@ mod tests {
         assert_eq!(a, Outcome::Quit);
         assert_ne!(Outcome::Quit, Outcome::Continue);
         assert!(!format!("{a:?}").is_empty());
+    }
+
+    /// Two conflicts in a file, then an ordinary change.
+    fn app_with_conflicts() -> App {
+        let mut app = app_two_files();
+        app.files[0].status = FileStatus::Conflicted;
+        app
+    }
+
+    #[test]
+    fn conflict_keys_settle_a_conflict_and_move_on() {
+        let mut app = app_with_conflicts();
+        let apply = FakeApply::new();
+        dispatch(&mut app, &apply, key('1'), 20, 120).unwrap();
+        assert_eq!(app.files[0].hunks[0].verdict, Verdict::Resolved);
+        assert_eq!((app.cur_file, app.cur_hunk), (0, 1));
+        assert_eq!(app.undo_stack.len(), 1);
+
+        // A decided conflict is not settled again.
+        dispatch(&mut app, &apply, key('K'), 20, 120).unwrap();
+        dispatch(&mut app, &apply, key('2'), 20, 120).unwrap();
+        dispatch(&mut app, &apply, key('J'), 20, 120).unwrap();
+        dispatch(&mut app, &apply, key('3'), 20, 120).unwrap();
+        // Now on the ordinary file, where the keys do nothing.
+        assert_eq!(app.cur_file, 1);
+        dispatch(&mut app, &apply, key('2'), 20, 120).unwrap();
+        assert!(app.files[1].hunks[0].verdict.is_pending());
+
+        assert_eq!(
+            *apply.resolved.borrow(),
+            [(0, Choice::Ours), (1, Choice::Both)]
+        );
+    }
+
+    #[test]
+    fn stage_keys_accept_the_working_file_in_a_conflict() {
+        for k in ['y', 'Y'] {
+            let mut app = app_with_conflicts();
+            let apply = FakeApply::new();
+            dispatch(&mut app, &apply, key(k), 20, 120).unwrap();
+            assert_eq!(*apply.resolved.borrow(), [(0, Choice::Working)]);
+            assert_eq!(apply.staged(), 0);
+        }
+    }
+
+    #[test]
+    fn a_refused_resolution_is_a_message_and_leaves_the_conflict_pending() {
+        let mut app = app_with_conflicts();
+        dispatch(&mut app, &FakeApply::failing(), key('1'), 20, 120).unwrap();
+        assert_eq!(app.flash.as_deref(), Some("resolve failed"));
+        assert!(app.files[0].hunks[0].verdict.is_pending());
+        assert!(app.undo_stack.is_empty());
+    }
+
+    #[test]
+    fn conflicts_cannot_be_discarded_but_ctrl_d_still_scrolls() {
+        for k in ['d', 'D'] {
+            let mut app = app_with_conflicts();
+            run_key(&mut app, key(k));
+            run_key(&mut app, key(k));
+            assert_eq!(app.mode, Mode::Review);
+            assert!(app.flash.as_deref().unwrap().contains("1 ours"));
+        }
+        let mut app = app_with_conflicts();
+        run_key(&mut app, ctrl('d'));
+        assert_eq!(app.scroll, 10);
+    }
+
+    #[test]
+    fn refresh_keeps_the_theme_and_view() {
+        use crate::model::ViewPref;
+        use crate::theme::Theme;
+        let mut app = app_two_files();
+        app.theme = Theme::Noir;
+        app.palette = Theme::Noir.palette();
+        app.view_pref = ViewPref::Inline;
+        let apply = FakeApply {
+            resnapshot_to: app.files.clone(),
+            ..FakeApply::new()
+        };
+        app.cur_file = 1;
+        dispatch(&mut app, &apply, key('r'), 20, 120).unwrap();
+        assert_eq!(app.theme, Theme::Noir);
+        assert_eq!(app.palette, Theme::Noir.palette());
+        assert_eq!(app.view_pref, ViewPref::Inline);
+        assert_eq!(app.cur_file, 1);
     }
 }

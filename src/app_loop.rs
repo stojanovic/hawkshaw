@@ -16,7 +16,7 @@ use ratatui::Terminal;
 use crate::clip::Clipboard;
 use crate::event::{dispatch, Outcome};
 use crate::git::VerdictApply;
-use crate::model::App;
+use crate::model::{App, VerdictCounts};
 use crate::render::{render, Highlighter};
 
 /// Source of input events. Abstracted so tests can script a fixed sequence and
@@ -70,11 +70,19 @@ where
 
 /// One-line session summary for the shell, printed on exit (pseudocode §2).
 pub fn summary_line(app: &App) -> String {
-    let counts = app.verdict_counts();
-    format!(
+    tally(&app.verdict_counts())
+}
+
+/// The verdict tally; conflicts are mentioned only when some were resolved.
+fn tally(counts: &VerdictCounts) -> String {
+    let mut text = format!(
         "{} staged · {} skipped · {} discarded",
         counts.staged, counts.skipped, counts.discarded
-    )
+    );
+    if counts.resolved > 0 {
+        text.push_str(&format!(" · {} resolved", counts.resolved));
+    }
+    text
 }
 
 /// A celebratory one-line message for when the user reviewed *every* hunk, or
@@ -86,11 +94,11 @@ pub fn completion_message(app: &App) -> Option<String> {
         return None;
     }
     let counts = app.verdict_counts();
-    let total = counts.staged + counts.skipped + counts.discarded;
+    let total = counts.staged + counts.skipped + counts.discarded + counts.resolved;
     let noun = if total == 1 { "hunk" } else { "hunks" };
     Some(format!(
-        "✓ All {total} {noun} reviewed - {} staged · {} skipped · {} discarded",
-        counts.staged, counts.skipped, counts.discarded
+        "✓ All {total} {noun} reviewed - {}",
+        tally(&counts)
     ))
 }
 

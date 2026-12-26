@@ -4,14 +4,16 @@
 //! index→workdir diff via [`git2::Patch`], which yields valid per-hunk patch
 //! text alongside structured line data — this is what the apply step hands back
 //! to git. Untracked files have no index version, so they are read directly and
-//! rendered as all-additions.
+//! rendered as all-additions. Conflicted files are left to [`super::conflict`].
 
 use anyhow::{Context, Result};
 use git2::{DiffOptions, Patch, Repository, StatusOptions};
 
+use super::conflict;
 use crate::model::{DiffRow, FileEntry, FileStatus, Hunk};
 
-/// Collect every in-scope file from the working tree.
+/// Collect every in-scope file from the working tree, conflicted ones first:
+/// they block the merge, so they are what the session is about.
 pub fn snapshot(repo: &Repository) -> Result<Vec<FileEntry>> {
     let mut opts = StatusOptions::new();
     opts.include_untracked(true)
@@ -22,7 +24,13 @@ pub fn snapshot(repo: &Repository) -> Result<Vec<FileEntry>> {
         .exclude_submodules(true);
     let statuses = repo.statuses(Some(&mut opts))?;
 
+    let mut index = repo.index()?;
+    index.read(true)?;
+    let conflicts = conflict::paths(&index)?;
     let mut entries = Vec::new();
+    for path in &conflicts {
+        entries.push(conflict::build(repo, &index, path)?);
+    }
     for st in statuses.iter() {
         let status = st.status();
         let Ok(path) = st.path() else { continue };
@@ -34,6 +42,9 @@ pub fn snapshot(repo: &Repository) -> Result<Vec<FileEntry>> {
         if path.ends_with('/') {
             continue;
         }
+        if conflicts.iter().any(|conflict| conflict == path) {
+            continue;
+        }
         if status.is_wt_new() {
             entries.push(build_untracked(repo, path)?);
         } else if status.is_wt_deleted() {
@@ -41,7 +52,7 @@ pub fn snapshot(repo: &Repository) -> Result<Vec<FileEntry>> {
         } else if status.is_wt_modified() {
             entries.push(build_tracked(repo, path, FileStatus::Modified)?);
         }
-        // Anything else (staged-only, ignored, conflicted) is out of scope.
+        // Anything else (staged-only, ignored) is out of scope.
     }
     Ok(entries)
 }
@@ -108,14 +119,16 @@ fn non_text_hunk(status: FileStatus) -> Hunk {
     let row = match status {
         FileStatus::Untracked => DiffRow::added(1, message),
         FileStatus::Deleted => DiffRow::removed(1, message),
-        FileStatus::Modified => DiffRow::modified(1, 1, message, message, Vec::new(), Vec::new()),
+        FileStatus::Modified | FileStatus::Conflicted => {
+            DiffRow::modified(1, 1, message, message, Vec::new(), Vec::new())
+        }
     };
     Hunk::new(0, 0, vec![row], String::new())
 }
 
 /// Parse every hunk of a single-file patch into [`Hunk`]s, reconstructing each
 /// hunk's unified-diff text (`raw_patch`) alongside the visual rows.
-fn parse_patch(patch: &Patch, hunks: &mut Vec<Hunk>) -> Result<()> {
+pub(super) fn parse_patch(patch: &Patch, hunks: &mut Vec<Hunk>) -> Result<()> {
     for hunk_idx in 0..patch.num_hunks() {
         let (diff_hunk, _) = patch.hunk(hunk_idx)?;
         let header = String::from_utf8_lossy(diff_hunk.header()).into_owned();

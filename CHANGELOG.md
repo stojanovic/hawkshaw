@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-26
+
+### Added
+
+- Merge conflicts can be resolved in hawkshaw. Conflicted files, which used to be
+  left out, now come first with one hunk per conflict: `1` keeps ours, `2` keeps
+  theirs, `3` keeps both, and `u` brings the markers back. A file is staged once
+  its last conflict is settled. Files without markers (edited by hand, binary, or
+  deleted on one side) are resolved as a whole.
+
 ### Fixed
 
 - Multi-line `/* … */` comments, JSDoc included, are now coloured as comments on
@@ -14,6 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   instead of the inner lines being highlighted as code.
 - Comments on the green and red diff backgrounds are now readable: they take a
   lighter grey on the line band, and a lighter one still on the changed words.
+- `r`, `i`, and `I` no longer reset the configured theme and view to the defaults.
 
 ## [0.1.1] - 2026-12-16
 
@@ -62,6 +73,7 @@ First public release.
   hold it, keys grouped by how you work (read, decide, act), and colour that
   steps aside for pipes, `NO_COLOR`, and dumb terminals.
 
-[Unreleased]: https://github.com/stojanovic/hawkshaw/compare/v0.1.1...HEAD
+[Unreleased]: https://github.com/stojanovic/hawkshaw/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/stojanovic/hawkshaw/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/stojanovic/hawkshaw/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/stojanovic/hawkshaw/releases/tag/v0.1.0

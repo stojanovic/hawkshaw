@@ -80,12 +80,23 @@ fn draw_footer(frame: &mut Frame, area: Rect, app: &App) {
                 .add_modifier(Modifier::BOLD),
         ),
         None => (
-            " j/k scroll · J/K hunk · h/l file · y stage · n skip · i/I ignore · dd discard · u undo · ? help · q quit"
-                .to_string(),
+            key_hint(app).to_string(),
             Style::default().fg(app.palette.gutter),
         ),
     };
     frame.render_widget(Paragraph::new(text).style(style), area);
+}
+
+/// The standing key hint: the keys that decide something depend on the file.
+fn key_hint(app: &App) -> &'static str {
+    match app.current_file().map(|file| file.status) {
+        Some(FileStatus::Conflicted) => {
+            " 1 ours · 2 theirs · 3 both · n skip · u undo · j/k scroll · J/K hunk · h/l file · ? help · q quit"
+        }
+        _ => {
+            " j/k scroll · J/K hunk · h/l file · y stage · n skip · i/I ignore · dd discard · u undo · ? help · q quit"
+        }
+    }
 }
 
 fn status_label(status: FileStatus) -> &'static str {
@@ -93,6 +104,7 @@ fn status_label(status: FileStatus) -> &'static str {
         FileStatus::Modified => "modified",
         FileStatus::Untracked => "untracked",
         FileStatus::Deleted => "deleted",
+        FileStatus::Conflicted => "conflicted",
     }
 }
 
@@ -198,5 +210,14 @@ mod tests {
         assert_eq!(status_label(FileStatus::Modified), "modified");
         assert_eq!(status_label(FileStatus::Untracked), "untracked");
         assert_eq!(status_label(FileStatus::Deleted), "deleted");
+        assert_eq!(status_label(FileStatus::Conflicted), "conflicted");
+    }
+
+    #[test]
+    fn footer_offers_the_conflict_keys_in_a_conflicted_file() {
+        let mut app = modified_app();
+        assert!(!buffer_text(&app, 120, 6).contains("1 ours"));
+        app.files[0].status = FileStatus::Conflicted;
+        assert!(buffer_text(&app, 120, 6).contains("1 ours · 2 theirs · 3 both"));
     }
 }
