@@ -3,6 +3,7 @@
 
 mod body;
 mod cell;
+mod comments;
 mod highlight;
 mod inline;
 mod overlay;

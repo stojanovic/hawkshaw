@@ -15,7 +15,7 @@ use ratatui::text::{Line, Span};
 
 use super::cell::{self, CellTint};
 use super::highlight::Highlighter;
-use crate::model::{DiffRow, FlatRow, RowKind, Span as ChangeSpan};
+use crate::model::{FlatRow, RowKind, Span as ChangeSpan};
 use crate::theme::Palette;
 
 /// Horizontal overhead: cursor bar (1) + old & new gutters (each `gutter_w`+1) +
@@ -41,51 +41,54 @@ struct Sub<'a> {
 }
 
 /// The context sub-line of a row (present on both sides, no band).
-fn context_sub(row: &DiffRow) -> Sub<'_> {
+fn context_sub<'a>(fr: &FlatRow<'a>) -> Sub<'a> {
+    let row = fr.row;
     Sub {
         sign: ' ',
         old_lineno: row.old_lineno,
         new_lineno: row.new_lineno,
         text: row.old_text.as_deref().unwrap_or(""),
-        tint: CellTint::plain(),
+        tint: CellTint::plain().in_comment(fr.in_comment.new),
         emphasis: &[],
     }
 }
 
 /// The removed (`-`) side of a row — used for `Removed` and `Modified` rows.
-fn removed_sub<'a>(row: &'a DiffRow, on_cursor: bool, palette: &Palette) -> Sub<'a> {
+fn removed_sub<'a>(fr: &FlatRow<'a>, on_cursor: bool, palette: &Palette) -> Sub<'a> {
+    let row = fr.row;
     Sub {
         sign: '-',
         old_lineno: row.old_lineno,
         new_lineno: None,
         text: row.old_text.as_deref().unwrap_or(""),
-        tint: CellTint::removed(on_cursor, palette),
+        tint: CellTint::removed(on_cursor, palette).in_comment(fr.in_comment.old),
         emphasis: &row.old_spans,
     }
 }
 
 /// The added (`+`) side of a row — used for `Added` and `Modified` rows.
-fn added_sub<'a>(row: &'a DiffRow, on_cursor: bool, palette: &Palette) -> Sub<'a> {
+fn added_sub<'a>(fr: &FlatRow<'a>, on_cursor: bool, palette: &Palette) -> Sub<'a> {
+    let row = fr.row;
     Sub {
         sign: '+',
         old_lineno: None,
         new_lineno: row.new_lineno,
         text: row.new_text.as_deref().unwrap_or(""),
-        tint: CellTint::added(on_cursor, palette),
+        tint: CellTint::added(on_cursor, palette).in_comment(fr.in_comment.new),
         emphasis: &row.new_spans,
     }
 }
 
 /// Decompose a single diff row into its inline sub-lines, in display order: a
 /// `Modified` row reads as a removal stacked above an addition.
-fn subs<'a>(row: &'a DiffRow, on_cursor: bool, palette: &Palette) -> Vec<Sub<'a>> {
-    match row.kind {
-        RowKind::Context => vec![context_sub(row)],
-        RowKind::Removed => vec![removed_sub(row, on_cursor, palette)],
-        RowKind::Added => vec![added_sub(row, on_cursor, palette)],
+fn subs<'a>(fr: &FlatRow<'a>, on_cursor: bool, palette: &Palette) -> Vec<Sub<'a>> {
+    match fr.row.kind {
+        RowKind::Context => vec![context_sub(fr)],
+        RowKind::Removed => vec![removed_sub(fr, on_cursor, palette)],
+        RowKind::Added => vec![added_sub(fr, on_cursor, palette)],
         RowKind::Modified => vec![
-            removed_sub(row, on_cursor, palette),
-            added_sub(row, on_cursor, palette),
+            removed_sub(fr, on_cursor, palette),
+            added_sub(fr, on_cursor, palette),
         ],
     }
 }
@@ -103,7 +106,7 @@ pub fn row_lines(
     palette: &Palette,
 ) -> Vec<Line<'static>> {
     let mut lines = Vec::new();
-    for sub in subs(fr.row, on_cursor_hunk, palette) {
+    for sub in subs(fr, on_cursor_hunk, palette) {
         lines.extend(sub_lines(
             &sub,
             text_w,
@@ -135,7 +138,7 @@ pub struct RunWindow {
 // is deferred to a future cleanup.
 #[allow(clippy::too_many_arguments)]
 pub fn run_lines(
-    run: &[DiffRow],
+    run: &[FlatRow<'_>],
     text_w: usize,
     on_cursor_hunk: bool,
     highlighter: &Highlighter,
@@ -145,14 +148,14 @@ pub fn run_lines(
     palette: &Palette,
 ) -> Vec<Line<'static>> {
     let mut grouped: Vec<Sub<'_>> = Vec::new();
-    for row in run {
-        if matches!(row.kind, RowKind::Removed | RowKind::Modified) {
-            grouped.push(removed_sub(row, on_cursor_hunk, palette));
+    for fr in run {
+        if matches!(fr.row.kind, RowKind::Removed | RowKind::Modified) {
+            grouped.push(removed_sub(fr, on_cursor_hunk, palette));
         }
     }
-    for row in run {
-        if matches!(row.kind, RowKind::Added | RowKind::Modified) {
-            grouped.push(added_sub(row, on_cursor_hunk, palette));
+    for fr in run {
+        if matches!(fr.row.kind, RowKind::Added | RowKind::Modified) {
+            grouped.push(added_sub(fr, on_cursor_hunk, palette));
         }
     }
     let mut lines = Vec::new();
@@ -246,6 +249,18 @@ fn sign_span(sign: char, tint: CellTint, palette: &Palette) -> Span<'static> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::DiffRow;
+
+    /// Tag bare rows for [`run_lines`], none of them inside a comment.
+    fn flat(rows: &[DiffRow]) -> Vec<FlatRow<'_>> {
+        rows.iter()
+            .map(|row| FlatRow {
+                hunk_idx: 0,
+                row,
+                in_comment: Default::default(),
+            })
+            .collect()
+    }
     use crate::model::{Hunk, Span as ModelSpan};
     use crate::render::cell::MIN_GUTTER;
     use crate::theme;
@@ -256,6 +271,7 @@ mod tests {
         let fr = FlatRow {
             hunk_idx: 0,
             row: &hunk.rows[0],
+            in_comment: Default::default(),
         };
         row_lines(
             &fr,
@@ -371,7 +387,7 @@ mod tests {
             DiffRow::modified(2, 2, "b old", "b new", vec![], vec![]),
         ];
         let lines = run_lines(
-            &run,
+            &flat(&run),
             40,
             false,
             &Highlighter::new(),
@@ -401,7 +417,7 @@ mod tests {
             DiffRow::modified(2, 2, "was", "now", vec![], vec![]),
         ];
         let lines = run_lines(
-            &run,
+            &flat(&run),
             40,
             false,
             &Highlighter::new(),
@@ -430,7 +446,7 @@ mod tests {
         ];
         // skip drops leading grouped sub-lines; budget caps how many are emitted.
         let lines = run_lines(
-            &run,
+            &flat(&run),
             40,
             false,
             &Highlighter::new(),
@@ -452,7 +468,7 @@ mod tests {
         // light-red number, and a cursor-coloured left bar.
         let run = vec![DiffRow::removed(4, "gone")];
         let lines = run_lines(
-            &run,
+            &flat(&run),
             40,
             true,
             &Highlighter::new(),

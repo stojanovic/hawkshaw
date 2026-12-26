@@ -39,6 +39,8 @@ pub fn row_lines(
 ) -> Vec<Line<'static>> {
     let row = fr.row;
     let (old_tint, new_tint) = cell::row_tints(row.kind, on_cursor_hunk, palette);
+    let old_tint = old_tint.in_comment(fr.in_comment.old);
+    let new_tint = new_tint.in_comment(fr.in_comment.new);
 
     let old_text = row.old_text.as_deref().unwrap_or("");
     let new_text = row.new_text.as_deref().unwrap_or("");
@@ -131,6 +133,7 @@ mod tests {
         let fr = FlatRow {
             hunk_idx: 0,
             row: &hunk.rows[0],
+            in_comment: Default::default(),
         };
         row_lines(
             &fr,
@@ -354,6 +357,7 @@ mod tests {
         let fr = FlatRow {
             hunk_idx: 0,
             row: &hunk.rows[0],
+            in_comment: Default::default(),
         };
         let lines = row_lines(
             &fr,

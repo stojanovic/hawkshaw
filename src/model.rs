@@ -201,6 +201,15 @@ pub struct FileEntry {
 pub struct FlatRow<'a> {
     pub hunk_idx: usize,
     pub row: &'a DiffRow,
+    pub in_comment: InComment,
+}
+
+/// Whether each side of a row starts inside a block comment opened on an earlier
+/// line. Worked out by the renderer; `false` on both sides until then.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct InComment {
+    pub old: bool,
+    pub new: bool,
 }
 
 impl FileEntry {
@@ -218,7 +227,11 @@ impl FileEntry {
         let mut out = Vec::new();
         for (hunk_idx, hunk) in self.hunks.iter().enumerate() {
             for row in &hunk.rows {
-                out.push(FlatRow { hunk_idx, row });
+                out.push(FlatRow {
+                    hunk_idx,
+                    row,
+                    in_comment: InComment::default(),
+                });
             }
         }
         out

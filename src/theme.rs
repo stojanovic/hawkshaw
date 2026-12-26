@@ -55,6 +55,10 @@ pub struct Palette {
     pub gutter: Color,
     pub context: Color,
     pub comment: Color,
+    /// Comments on the focused hunk's line band; unused under `flat`.
+    pub comment_on_band: Color,
+    /// Comments on the intra-line emphasis patch; unused under `flat`.
+    pub comment_on_emphasis: Color,
     /// Non-focused changed-line text; read only under `flat` (see [`ADDED`]).
     pub added: Color,
     /// Non-focused changed-line text; read only under `flat` (see [`REMOVED`]).
@@ -85,6 +89,8 @@ impl Default for Palette {
             gutter: GUTTER,
             context: CONTEXT,
             comment: COMMENT,
+            comment_on_band: COMMENT_ON_BAND,
+            comment_on_emphasis: COMMENT_ON_EMPHASIS,
             added: ADDED,
             removed: REMOVED,
             added_bg: ADDED_BG,
@@ -120,6 +126,9 @@ impl Palette {
             gutter: Color::Rgb(150, 150, 150),
             context: Color::Rgb(235, 235, 235),
             comment: Color::Rgb(150, 150, 150),
+            // Unused under `flat`.
+            comment_on_band: Color::Rgb(150, 150, 150),
+            comment_on_emphasis: Color::Rgb(150, 150, 150),
             // Non-focused (dim) changed-line text.
             added: Color::Rgb(0, 150, 0),
             removed: Color::Rgb(190, 90, 90),
@@ -152,6 +161,8 @@ impl Palette {
             gutter: Color::Rgb(110, 110, 110),
             context: Color::Rgb(200, 200, 200),
             comment: Color::Rgb(120, 120, 120),
+            comment_on_band: Color::Rgb(180, 180, 180),
+            comment_on_emphasis: Color::Rgb(245, 245, 245),
             // Unused off the `flat` path; kept greyscale and ordered by
             // brightness so the slot stays consistent with the rest of the ramp.
             added: Color::Rgb(245, 245, 245),
@@ -185,6 +196,12 @@ pub const CONTEXT: Color = Color::Rgb(255, 255, 255);
 /// emits, so tagging comments with it can never collide with real syntax colours
 /// (it is recoloured to the palette's `comment` slot at render time).
 pub const COMMENT: Color = Color::Indexed(240);
+/// Comments on the focused hunk's band. Lighter than [`COMMENT`], which is too
+/// close to the dark green and red to read, yet still dimmer than code.
+pub const COMMENT_ON_BAND: Color = Color::Rgb(150, 150, 150);
+/// Comments on the intra-line change patch, whose lighter green and red need a
+/// lighter text again.
+pub const COMMENT_ON_EMPHASIS: Color = Color::Rgb(205, 205, 205);
 /// Changed-line text for a *non-focused* hunk under a `flat` palette — the
 /// dimmer shade the focused hunk's `*_emphasis` brightens against. Read only on
 /// the `flat` path: the banded themes (`default`, `noir`) leave the cell
@@ -305,5 +322,41 @@ mod tests {
     #[test]
     fn theme_default_is_the_default_variant() {
         assert_eq!(Theme::default(), Theme::Default);
+    }
+
+    /// WCAG contrast ratio between two RGB colours.
+    fn contrast(a: Color, b: Color) -> f64 {
+        let luminance = |c: Color| {
+            // Displays as "#RRGGBB"; anything but an RGB colour fails to parse.
+            let hex = u32::from_str_radix(&c.to_string()[1..], 16).expect("an RGB colour");
+            let [_, r, g, b] = hex.to_be_bytes();
+            let [r, g, b] = [r, g, b].map(|v| {
+                let v = f64::from(v) / 255.0;
+                if v <= 0.04045 {
+                    v / 12.92
+                } else {
+                    ((v + 0.055) / 1.055).powf(2.4)
+                }
+            });
+            0.2126 * r + 0.7152 * g + 0.0722 * b
+        };
+        let (a, b) = (luminance(a), luminance(b));
+        (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    }
+
+    #[test]
+    fn comments_are_readable_on_every_diff_background() {
+        // 4.5 is the WCAG AA threshold for body text.
+        for p in [Palette::default(), Palette::noir()] {
+            for (fg, bg) in [
+                (p.comment_on_band, p.added_bg),
+                (p.comment_on_band, p.removed_bg),
+                (p.comment_on_emphasis, p.added_emphasis),
+                (p.comment_on_emphasis, p.removed_emphasis),
+            ] {
+                let ratio = contrast(fg, bg);
+                assert!(ratio >= 4.5, "{fg:?} on {bg:?} is only {ratio:.2}");
+            }
+        }
     }
 }

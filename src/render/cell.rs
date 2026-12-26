@@ -33,6 +33,8 @@ pub struct CellTint {
     pub gutter_bg: Option<Color>,
     pub gutter_fg: Option<Color>,
     pub emphasis: Option<Color>,
+    /// The line starts inside a block comment opened on an earlier line.
+    pub in_comment: bool,
 }
 
 impl CellTint {
@@ -45,7 +47,13 @@ impl CellTint {
             gutter_bg: None,
             gutter_fg: None,
             emphasis: None,
+            in_comment: false,
         }
+    }
+
+    /// Mark the column's line as starting inside a block comment (or not).
+    pub fn in_comment(self, in_comment: bool) -> CellTint {
+        CellTint { in_comment, ..self }
     }
 
     /// An added cell. Banded themes use a dark green line background with syntax
@@ -71,6 +79,7 @@ impl CellTint {
                 gutter_bg: None,
                 gutter_fg: None,
                 emphasis: on_cursor.then_some(palette.added_emphasis),
+                in_comment: false,
             };
         }
         if on_cursor {
@@ -80,6 +89,7 @@ impl CellTint {
                 gutter_bg: Some(palette.added_gutter_bg),
                 gutter_fg: Some(palette.added_gutter_fg),
                 emphasis: Some(palette.added_emphasis),
+                in_comment: false,
             }
         } else {
             CellTint {
@@ -90,6 +100,7 @@ impl CellTint {
                 // No patch: the word-level emphasis rides on the line band, and
                 // a non-focused hunk has none.
                 emphasis: None,
+                in_comment: false,
             }
         }
     }
@@ -107,6 +118,7 @@ impl CellTint {
                 gutter_bg: None,
                 gutter_fg: None,
                 emphasis: on_cursor.then_some(palette.removed_emphasis),
+                in_comment: false,
             };
         }
         if on_cursor {
@@ -116,6 +128,7 @@ impl CellTint {
                 gutter_bg: Some(palette.removed_gutter_bg),
                 gutter_fg: Some(palette.removed_gutter_fg),
                 emphasis: Some(palette.removed_emphasis),
+                in_comment: false,
             }
         } else {
             CellTint {
@@ -125,6 +138,7 @@ impl CellTint {
                 gutter_fg: Some(palette.removed_gutter_fg),
                 // No patch, as on the added side.
                 emphasis: None,
+                in_comment: false,
             }
         }
     }
@@ -161,7 +175,7 @@ pub fn cell_lines(
     }
     // Per-character syntax colours, always — even when the line has a tint, so
     // comment characters can be dimmed below the surrounding code on a band too.
-    let colors = highlighter.char_colors(ext, text);
+    let colors = highlighter.char_colors(ext, text, tint.in_comment);
     let styles: Vec<Style> = (0..chars.len())
         .map(|i| char_style(i, tint, &colors, emphasis, palette))
         .collect();
@@ -224,14 +238,19 @@ fn char_style(
     // Comments are dimmed below the surrounding code (the highlighter marks them
     // with the [`theme::COMMENT`] sentinel). They recede to the comment colour on
     // context lines and — for the banded themes — on tinted lines too, where the
-    // band still carries the diff signal. Under a `flat` palette there is no band,
+    // band still carries the diff signal; there they take lighter shades, since
+    // the context grey sinks into the band and vanishes on the patch. Under a `flat` palette there is no band,
     // so a comment on a changed line takes the line's diff colour instead of
     // greying out (otherwise a comment-only add/remove would read as context).
     let color = if syntax == Some(theme::COMMENT) {
         if palette.flat {
             tint.fg.unwrap_or(palette.comment)
-        } else {
+        } else if tint.bg.is_none() {
             palette.comment
+        } else if emphasized {
+            palette.comment_on_emphasis
+        } else {
+            palette.comment_on_band
         }
     } else {
         match tint.fg {
@@ -591,12 +610,12 @@ mod tests {
     fn comments_recede_on_a_focused_band() {
         let pal = Palette::default();
         // A focused added line whose entire text is a comment: the comment chars
-        // are dimmed to COMMENT (not HIGHLIGHT_FG), still on the added band.
+        // take the band's comment shade, and a lighter one on the changed word.
         let hl = Highlighter::new();
         let lines = cell_lines(
             "// banded comment",
             CellTint::added(true, &pal),
-            &[],
+            &[ModelSpan::new(3, 9)],
             &hl,
             "rs",
             30,
@@ -606,8 +625,13 @@ mod tests {
             .iter()
             .filter(|s| !s.content.trim().is_empty())
             .collect();
-        assert!(textual.iter().all(|s| s.style.fg == Some(theme::COMMENT)));
-        assert!(textual.iter().all(|s| s.style.bg == Some(theme::ADDED_BG)));
+        let styles: Vec<_> = textual.iter().map(|s| (s.style.fg, s.style.bg)).collect();
+        let band = (Some(theme::COMMENT_ON_BAND), Some(theme::ADDED_BG));
+        let patch = (
+            Some(theme::COMMENT_ON_EMPHASIS),
+            Some(theme::ADDED_EMPHASIS),
+        );
+        assert_eq!(styles, [band, patch, band]);
         // An off-cursor removed comment is also dimmed (instead of all-red).
         let lines = cell_lines(
             "// drifting",

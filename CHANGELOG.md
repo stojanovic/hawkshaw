@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Multi-line `/* … */` comments, JSDoc included, are now coloured as comments on
+  every line in JavaScript, TypeScript, and other languages with that syntax,
+  instead of the inner lines being highlighted as code.
+- Comments on the green and red diff backgrounds are now readable: they take a
+  lighter grey on the line band, and a lighter one still on the changed words.
+
 ## [0.1.1] - 2026-12-16
 
 ### Fixed
