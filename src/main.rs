@@ -17,7 +17,7 @@ use ratatui::backend::CrosstermBackend;
 use ratatui::Terminal;
 
 use hawkshaw::app_loop::{completion_message, run, summary_line, EventSource};
-use hawkshaw::git::Repo;
+use hawkshaw::git::{Repo, VerdictApply};
 use hawkshaw::model::App;
 use hawkshaw::terminal::{TerminalControl, TerminalGuard};
 
@@ -212,6 +212,7 @@ const KEY_GROUPS: &[(&str, &[&str])] = &[
     (
         "act",
         &[
+            "w          why: the decisions behind the change, if logged",
             "t          cycle view: auto -> split -> inline",
             "c          copy the file path and hunk to the clipboard",
             "i / I      add the file / its folder to .gitignore",
@@ -252,6 +253,7 @@ fn main() -> anyhow::Result<()> {
     }
     let mut app = App::new(files);
     app.apply_config(&config);
+    app.set_decisions(repo.decisions());
 
     let mut guard = TerminalGuard::enter(CrosstermControl)?;
     let mut terminal = Terminal::new(CrosstermBackend::new(io::stdout()))?;

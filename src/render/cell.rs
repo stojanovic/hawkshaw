@@ -12,7 +12,9 @@
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::Span;
 
+use super::decisions::class_style;
 use super::highlight::Highlighter;
+use crate::decisions::Class;
 use crate::model::{RowKind, Span as ChangeSpan};
 use crate::theme::{self, Palette};
 
@@ -327,6 +329,24 @@ pub fn gutter(lineno: Option<u32>, gutter_w: usize) -> String {
         Some(n) => format!("{n:>gutter_w$} "),
         None => blank_gutter(gutter_w),
     }
+}
+
+/// A gutter for the new side: the line number, and in the space after it the
+/// mark of a decision about that line.
+pub fn marked_gutter(
+    gutter: String,
+    mark: Option<Class>,
+    style: Style,
+    palette: &Palette,
+) -> Vec<Span<'static>> {
+    let Some(class) = mark else {
+        return vec![Span::styled(gutter, style)];
+    };
+    let number = gutter[..gutter.len() - 1].to_string();
+    vec![
+        Span::styled(number, style),
+        Span::styled(class.mark().to_string(), class_style(class, palette)),
+    ]
 }
 
 /// A blank gutter of the same width as [`gutter`].

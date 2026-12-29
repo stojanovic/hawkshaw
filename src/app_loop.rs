@@ -17,7 +17,7 @@ use crate::clip::Clipboard;
 use crate::event::{dispatch, Outcome};
 use crate::git::VerdictApply;
 use crate::model::{App, VerdictCounts};
-use crate::render::{render, Highlighter};
+use crate::render::{chrome_height, render, Highlighter};
 
 /// Source of input events. Abstracted so tests can script a fixed sequence and
 /// inject I/O errors; the real implementation wraps `crossterm::event::read`.
@@ -42,10 +42,10 @@ where
     // Syntax/theme sets are loaded once and reused for every frame.
     let highlighter = Highlighter::for_theme(app.theme);
     loop {
-        // Body height = total minus the one-line header and footer; width is the
-        // full terminal width (the body spans it).
+        // Body height = total minus the header, footer, and any strip; width is
+        // the full terminal width (the body spans it).
         let size = terminal.size()?;
-        let body_height = size.height.saturating_sub(2) as usize;
+        let body_height = size.height.saturating_sub(chrome_height(app)) as usize;
         let body_width = size.width as usize;
         // Resolve the effective layout from the preference and current width
         // before rendering, so an `auto` preference follows pane resizes.

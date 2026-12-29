@@ -77,6 +77,11 @@ pub struct Palette {
     pub overlay_bg: Color,
     pub help_fg: Color,
     pub confirm_fg: Color,
+    /// Decision classes, from the one that matters most to the least.
+    pub answer: Color,
+    pub migrate: Color,
+    pub repair: Color,
+    pub undo: Color,
 }
 
 impl Default for Palette {
@@ -107,6 +112,10 @@ impl Default for Palette {
             overlay_bg: OVERLAY_BG,
             help_fg: HELP_FG,
             confirm_fg: CONFIRM_FG,
+            answer: ANSWER,
+            migrate: MIGRATE,
+            repair: REPAIR,
+            undo: UNDO,
         }
     }
 }
@@ -148,6 +157,10 @@ impl Palette {
             overlay_bg: Color::Black,
             help_fg: Color::Rgb(230, 230, 230),
             confirm_fg: Color::Rgb(255, 255, 0),
+            answer: ANSWER,
+            migrate: MIGRATE,
+            repair: REPAIR,
+            undo: UNDO,
         }
     }
 
@@ -181,6 +194,10 @@ impl Palette {
             overlay_bg: Color::Black,
             help_fg: Color::Rgb(200, 200, 200),
             confirm_fg: Color::Rgb(245, 245, 245),
+            answer: Color::Rgb(255, 255, 255),
+            migrate: Color::Rgb(205, 205, 205),
+            repair: Color::Rgb(160, 160, 160),
+            undo: Color::Rgb(125, 125, 125),
         }
     }
 }
@@ -248,6 +265,13 @@ pub const HEADER_BG: Color = Color::Rgb(0, 255, 255);
 pub const OVERLAY_BG: Color = Color::Black;
 pub const HELP_FG: Color = Color::Rgb(230, 230, 230);
 pub const CONFIRM_FG: Color = Color::Rgb(255, 255, 0);
+
+/// Decision classes. None is red or green, which already mean removed and added,
+/// and they fade from the class that matters most to the least.
+pub const ANSWER: Color = Color::Rgb(255, 110, 220);
+pub const MIGRATE: Color = Color::Rgb(255, 180, 60);
+pub const REPAIR: Color = Color::Rgb(120, 180, 255);
+pub const UNDO: Color = Color::Rgb(150, 150, 150);
 
 #[cfg(test)]
 mod tests {

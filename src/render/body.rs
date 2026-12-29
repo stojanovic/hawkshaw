@@ -88,6 +88,7 @@ fn visible_lines(
                 hunk_idx,
                 row,
                 in_comment,
+                mark: row.new_lineno.and_then(|line| app.mark_at(line)),
             })
             .collect();
         match app.view {

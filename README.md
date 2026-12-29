@@ -107,6 +107,7 @@ hawkshaw --version
 | `DD` | discard the whole file back to HEAD (confirm) |
 | `1` / `2` / `3` | in a conflict: keep ours / theirs / both |
 | `u` | undo the last verdict |
+| `w` | why: the [decisions](#decisions) behind the change |
 | `c` | copy the file path and current hunk (as a diff) to the clipboard |
 | `r` | refresh (re-read git status) |
 | `i` / `I` | add an untracked file, or its directory, to the root `.gitignore`, then refresh |
@@ -152,6 +153,50 @@ and `2` keep or delete the file.
 
 During a rebase git swaps the names: "ours" is the branch you are rebasing onto,
 "theirs" is your own commit. The name beside each side tells you which is which.
+
+## Decisions
+
+An agent that writes your code also makes decisions you did not ask about. If it
+logs them, hawkshaw shows them while you review, ranked by what it would take to
+put each one right. The classes come from
+[Decision4](https://github.com/Habitat-Thinking/decision4), and the ones that
+matter most come first: **answer**, **migrate**, **repair**, **undo**.
+
+- A line with a decision has the letter of its class (`A`, `M`, `R`, `U`) beside
+  its line number.
+- The strip above the footer names the most serious decision on the current hunk.
+- `w` opens the panel: every decision, with its problem, reasoning, and places.
+  Move with `j`/`k`, pick a place with `h`/`l`, press `Enter` to go to it, and
+  `w` or `Esc` to close.
+
+hawkshaw reads the log from `.hawkshaw/decisions-log.json` in the repository
+root, at launch and again on `r`. Add `.hawkshaw/` to your `.gitignore`.
+
+```json
+{
+  "version": 1,
+  "decisions": [
+    {
+      "id": "D-12",
+      "title": "Erase people before their keys",
+      "class": "answer",
+      "problem": "One paragraph of plain text.",
+      "reasoning": "One paragraph of plain text.",
+      "places": [
+        { "file": "src/erase.ts", "line": 24, "text": "await eraseIdentity(person);" }
+      ]
+    }
+  ]
+}
+```
+
+A place is found by its `text`, the line without the spaces around it; `line`
+only settles which one is meant when several match. A place whose text is gone is
+listed as stale, and one that no hunk shows is listed as outside the diff.
+Unknown fields are ignored. A class hawkshaw does not know is ranked between
+migrate and repair, since Decision4 never treats an unclassified change as an
+undo. A missing file changes nothing, and a broken one or an unknown `version`
+only gives a notice.
 
 ## Presentation
 

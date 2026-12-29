@@ -35,6 +35,10 @@ pub fn dispatch(
             handle_help(app, key);
             Outcome::Continue
         }
+        Mode::Decisions => {
+            handle_decisions(app, key, body_height, body_width);
+            Outcome::Continue
+        }
         Mode::Review => review(app, apply, key, body_height, body_width)?,
     };
     // Auto-finish: the instant the last pending hunk is decided, end the session
@@ -183,6 +187,15 @@ fn review(
         // --- copy current file + hunk to the clipboard ---
         KeyCode::Char('c') => copy_current_hunk(app),
 
+        // --- why: the decisions behind the change ---
+        KeyCode::Char('w') => {
+            if app.decisions.is_empty() {
+                app.flash = Some(format!("no decisions in {}", crate::decisions::PATH));
+            } else {
+                app.open_decisions();
+            }
+        }
+
         // --- misc ---
         KeyCode::Char('?') => app.mode = Mode::Help,
         KeyCode::Char('q') => return Ok(try_quit(app)),
@@ -243,6 +256,7 @@ fn copy_current_hunk(app: &mut App) {
 /// reset (they refer to the old snapshot); the file position is kept if valid.
 fn refresh(app: &mut App, apply: &dyn VerdictApply) -> Result<()> {
     app.reload(apply.resnapshot()?);
+    app.set_decisions(apply.decisions());
     Ok(())
 }
 
@@ -265,6 +279,7 @@ fn ignore_current(app: &mut App, apply: &dyn VerdictApply, directory: bool) -> R
     }
     let files = apply.ignore(file, directory)?;
     app.reload(files);
+    app.set_decisions(apply.decisions());
     Ok(())
 }
 
@@ -321,6 +336,50 @@ fn handle_confirm(
     };
     app.mode = Mode::Review;
     Ok(outcome)
+}
+
+/// Handle a key while the decisions panel is open.
+fn handle_decisions(app: &mut App, key: KeyEvent, body_height: usize, body_width: usize) {
+    app.flash = None;
+    let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+    let half = (body_height / 2).max(1);
+    let view = app.decision_view;
+    let places = app.decisions[view.selected].places.len();
+    match key.code {
+        KeyCode::Char('j') | KeyCode::Down => app.select_decision(view.selected + 1),
+        KeyCode::Char('k') | KeyCode::Up => app.select_decision(view.selected.saturating_sub(1)),
+        KeyCode::Char('g') | KeyCode::Home => app.select_decision(0),
+        KeyCode::Char('G') | KeyCode::End => app.select_decision(usize::MAX),
+        KeyCode::Char('l') | KeyCode::Right => {
+            app.decision_view.place = (view.place + 1).min(places.saturating_sub(1))
+        }
+        KeyCode::Char('h') | KeyCode::Left => {
+            app.decision_view.place = view.place.saturating_sub(1)
+        }
+        KeyCode::Char(' ') => app.decision_view.scroll += half,
+        KeyCode::Char('b') => app.decision_view.scroll = view.scroll.saturating_sub(half),
+        KeyCode::Char('d') if ctrl => app.decision_view.scroll += half,
+        KeyCode::Char('u') if ctrl => app.decision_view.scroll = view.scroll.saturating_sub(half),
+        KeyCode::Enter => {
+            if app.goto_selected_place() {
+                app.scroll =
+                    app.scroll
+                        .min(crate::render::max_scroll(app, body_width, body_height));
+            } else {
+                app.flash = Some("no hunk shows that line".to_string());
+            }
+        }
+        KeyCode::Char('w' | 'q') | KeyCode::Esc => app.mode = Mode::Review,
+        _ => {}
+    }
+    app.decision_view.scroll = app
+        .decision_view
+        .scroll
+        .min(crate::render::max_decision_scroll(
+            app,
+            body_width,
+            body_height,
+        ));
 }
 
 /// Handle a key while the help overlay is showing.
@@ -1185,5 +1244,109 @@ mod tests {
         assert_eq!(app.palette, Theme::Noir.palette());
         assert_eq!(app.view_pref, ViewPref::Inline);
         assert_eq!(app.cur_file, 1);
+    }
+
+    /// Two decisions, the first about line 30 of the 40-line first hunk and the
+    /// second about nothing on screen.
+    fn app_with_decisions() -> App {
+        use crate::decisions::{Class, Decision, Id, Log, Place};
+        let mut app = app_two_files();
+        let place = |line| Place {
+            file: "a.txt".to_string(),
+            line,
+            text: "x".to_string(),
+            found: Some(line),
+            hunk: None,
+        };
+        let decision = |class, places| Decision {
+            id: Id::Number(1),
+            title: "t".to_string(),
+            class,
+            problem: "word ".repeat(2000),
+            reasoning: String::new(),
+            places,
+        };
+        app.set_decisions(Log {
+            decisions: vec![
+                decision(Class::Answer, vec![place(30), place(51)]),
+                decision(Class::Undo, vec![]),
+            ],
+            notice: None,
+        });
+        app
+    }
+
+    #[test]
+    fn decisions_panel_keys_move_and_clamp() {
+        let mut app = app_with_decisions();
+        run_key(&mut app, key('w'));
+        assert_eq!(app.mode, Mode::Decisions);
+        // Places: right, clamped, and left again.
+        for (k, place) in [('l', 1), ('l', 1), ('h', 0), ('h', 0)] {
+            run_key(&mut app, key(k));
+            assert_eq!(app.decision_view.place, place);
+        }
+        // The details scroll by half a body, and no further than their end.
+        for (k, scroll) in [
+            (key(' '), 10),
+            (ctrl('d'), 20),
+            (ctrl('u'), 10),
+            (key('b'), 0),
+        ] {
+            run_key(&mut app, k);
+            assert_eq!(app.decision_view.scroll, scroll);
+        }
+        for _ in 0..50 {
+            run_key(&mut app, key(' '));
+        }
+        let end = crate::render::max_decision_scroll(&app, 120, 20);
+        assert_eq!(app.decision_view.scroll, end);
+        // Choosing another decision starts it from the top.
+        for (k, selected) in [('j', 1), ('j', 1), ('k', 0), ('G', 1), ('g', 0)] {
+            run_key(&mut app, key(k));
+            assert_eq!(app.decision_view.selected, selected);
+            assert_eq!(app.decision_view.scroll, 0);
+        }
+        // A decision without a place to go to says so and stays open.
+        run_key(&mut app, key('j'));
+        run_key(&mut app, code(KeyCode::Enter));
+        assert_eq!(app.mode, Mode::Decisions);
+        assert!(app.flash.as_deref().unwrap().contains("no hunk"));
+        // Verdict keys do nothing here.
+        run_key(&mut app, key('y'));
+        assert!(app.files[0].hunks[0].verdict.is_pending());
+        for close in [key('w'), key('q'), code(KeyCode::Esc)] {
+            app.mode = Mode::Decisions;
+            run_key(&mut app, close);
+            assert_eq!(app.mode, Mode::Review);
+        }
+    }
+
+    #[test]
+    fn going_to_a_place_brings_its_line_into_view() {
+        let mut app = app_with_decisions();
+        run_key(&mut app, key('w'));
+        run_key(&mut app, code(KeyCode::Enter));
+        // Line 30 is row 29, shown with three lines above it, clamped to the
+        // last full screen (45 rows, 20 high).
+        assert_eq!((app.cur_hunk, app.scroll), (0, 25));
+    }
+
+    #[test]
+    fn the_panel_opens_on_the_focused_hunk() {
+        let mut app = app_with_decisions();
+        app.decision_view.selected = 1;
+        run_key(&mut app, key('w'));
+        assert_eq!(app.decision_view.selected, 0);
+        // Reopened there, it is as the reader left it.
+        run_key(&mut app, key('l'));
+        run_key(&mut app, key('w'));
+        run_key(&mut app, key('w'));
+        assert_eq!(app.decision_view.place, 1);
+
+        let mut without = app_two_files();
+        run_key(&mut without, key('w'));
+        assert_eq!(without.mode, Mode::Review);
+        assert!(without.flash.unwrap().contains("no decisions"));
     }
 }

@@ -6,11 +6,12 @@
 //! fields to [`App`] (an undo stack in the undo step, a syntax cache in the
 //! highlighting step) but do not reshape these.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
 use crate::config::Config;
+use crate::decisions::{Class, Decision, Log};
 use crate::git::Resolution;
 use crate::theme::{Palette, Theme};
 
@@ -207,6 +208,8 @@ pub struct FlatRow<'a> {
     pub hunk_idx: usize,
     pub row: &'a DiffRow,
     pub in_comment: InComment,
+    /// The class of the most serious decision about this row's new line.
+    pub mark: Option<Class>,
 }
 
 /// Whether each side of a row starts inside a block comment opened on an earlier
@@ -226,6 +229,48 @@ impl FileEntry {
         }
     }
 
+    /// The hunk and row that show line `line` of the working tree, if any does.
+    pub fn locate(&self, line: u32) -> Option<(usize, usize)> {
+        self.hunks.iter().enumerate().find_map(|(h, hunk)| {
+            let row = hunk.rows.iter().position(|row| {
+                // In a conflict our side is in the working tree too, on the left.
+                row.new_lineno == Some(line)
+                    || self.status == FileStatus::Conflicted && row.old_lineno == Some(line)
+            });
+            row.map(|row| (h, row))
+        })
+    }
+
+    /// The scroll-unit offset of a row's new side, in the given view's units.
+    pub fn row_scroll_offset(&self, view: ViewMode, hunk_idx: usize, row_idx: usize) -> usize {
+        let start = self.hunk_scroll_offset(view, hunk_idx);
+        let rows = &self.hunks[hunk_idx].rows;
+        if view == ViewMode::Split || rows[row_idx].kind == RowKind::Context {
+            let before = rows[..row_idx].iter();
+            return start
+                + match view {
+                    ViewMode::Split => row_idx,
+                    ViewMode::Inline => before.map(DiffRow::inline_subs).sum(),
+                };
+        }
+        // Inline shows a run of changes as every removal, then every addition.
+        let context = |row: &DiffRow| row.kind == RowKind::Context;
+        let run = rows[..row_idx]
+            .iter()
+            .rposition(context)
+            .map_or(0, |i| i + 1);
+        let removals = rows[run..]
+            .iter()
+            .take_while(|row| !context(row))
+            .filter(|row| row.old_text.is_some())
+            .count();
+        let additions = rows[run..row_idx]
+            .iter()
+            .filter(|row| row.new_text.is_some());
+        let above: usize = rows[..run].iter().map(DiffRow::inline_subs).sum();
+        start + above + removals + additions.count()
+    }
+
     /// All rows across all hunks, in order, each tagged with its hunk index.
     /// Returns references — no row data is copied (drives virtualization).
     pub fn flattened_rows(&self) -> Vec<FlatRow<'_>> {
@@ -236,6 +281,7 @@ impl FileEntry {
                     hunk_idx,
                     row,
                     in_comment: InComment::default(),
+                    mark: None,
                 });
             }
         }
@@ -300,6 +346,8 @@ pub enum Mode {
     Review,
     Confirm(PendingAction),
     Help,
+    /// The decisions panel is open.
+    Decisions,
 }
 
 /// How a diff is *laid out* on screen: `Split` is the side-by-side view (old
@@ -400,6 +448,17 @@ pub struct UndoEntry {
     pub effect: UndoEffect,
 }
 
+/// Where the reader is in the decisions panel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct DecisionView {
+    /// Index into [`App::decisions`].
+    pub selected: usize,
+    /// Index into the selected decision's places.
+    pub place: usize,
+    /// Lines of the details scrolled off the top.
+    pub scroll: usize,
+}
+
 /// The whole application state. The syntax cache is added by a later step; the
 /// fields present here are the navigation/undo contract the render and event
 /// layers depend on.
@@ -434,6 +493,9 @@ pub struct App {
     pub pending_copy: Option<String>,
     /// A transient one-line confirmation shown in the footer until the next key.
     pub flash: Option<String>,
+    /// The decision log in review order, most serious class first.
+    pub decisions: Vec<Decision>,
+    pub decision_view: DecisionView,
 }
 
 impl App {
@@ -457,6 +519,8 @@ impl App {
             armed: None,
             pending_copy: None,
             flash: None,
+            decisions: Vec::new(),
+            decision_view: DecisionView::default(),
         }
     }
 
@@ -478,6 +542,93 @@ impl App {
         self.theme = prev.theme;
         self.palette = prev.palette;
         self.goto_file(prev.cur_file);
+    }
+
+    /// Take in a decision log, tying each place to the hunk that shows it. The
+    /// ties hold for the whole snapshot: staging moves no line, and a discard
+    /// leaves the rows on screen as they were.
+    pub fn set_decisions(&mut self, log: Log) {
+        self.decisions = log.decisions;
+        self.decision_view = DecisionView::default();
+        for place in self.decisions.iter_mut().flat_map(|d| &mut d.places) {
+            let file = self
+                .files
+                .iter()
+                .position(|f| f.path == Path::new(&place.file));
+            place.hunk = file.zip(place.found).and_then(|(file, line)| {
+                self.files[file].locate(line).map(|(hunk, _)| (file, hunk))
+            });
+        }
+        if log.notice.is_some() {
+            self.flash = log.notice;
+        }
+    }
+
+    /// The decisions about the focused hunk, most serious first.
+    pub fn decisions_here(&self) -> impl Iterator<Item = usize> + '_ {
+        let here = Some((self.cur_file, self.cur_hunk));
+        self.decisions
+            .iter()
+            .enumerate()
+            .filter(move |(_, d)| d.places.iter().any(|p| p.hunk == here))
+            .map(|(i, _)| i)
+    }
+
+    /// The most serious class of decision about `line` of the current file.
+    pub fn mark_at(&self, line: u32) -> Option<Class> {
+        // In review order, so the first match is the most serious.
+        self.decisions
+            .iter()
+            .find(|d| {
+                d.places.iter().any(|p| {
+                    p.found == Some(line) && p.hunk.is_some_and(|(file, _)| file == self.cur_file)
+                })
+            })
+            .map(|d| d.class)
+    }
+
+    /// Open the decisions panel, on a decision about the focused hunk if there is
+    /// one and otherwise where the reader left off.
+    pub fn open_decisions(&mut self) {
+        let selected = self.decision_view.selected;
+        let here: Vec<usize> = self.decisions_here().collect();
+        if let Some(first) = here.first().filter(|_| !here.contains(&selected)) {
+            self.select_decision(*first);
+        }
+        self.mode = Mode::Decisions;
+    }
+
+    /// Select a decision in the panel, clamped to the last one.
+    pub fn select_decision(&mut self, index: usize) {
+        self.decision_view = DecisionView {
+            selected: index.min(self.decisions.len().saturating_sub(1)),
+            ..DecisionView::default()
+        };
+    }
+
+    /// Move the cursor to the selected place and close the panel. `false`, and
+    /// nothing moves, when no hunk shows that place.
+    pub fn goto_selected_place(&mut self) -> bool {
+        let view = self.decision_view;
+        let target = self
+            .decisions
+            .get(view.selected)
+            .and_then(|d| d.places.get(view.place))
+            .and_then(|p| {
+                let (file, _) = p.hunk?;
+                let (hunk, row) = self.files[file].locate(p.found?)?;
+                Some((file, hunk, row))
+            });
+        let Some((file, hunk, row)) = target else {
+            return false;
+        };
+        self.goto_file(file);
+        self.goto_hunk(hunk);
+        // A few lines of what leads up to it, but not of the hunk before.
+        let target = self.files[file].row_scroll_offset(self.view, hunk, row);
+        self.scroll = self.scroll.max(target.saturating_sub(3));
+        self.mode = Mode::Review;
+        true
     }
 
     /// Resolve the effective `view` from the preference and current body
@@ -1056,5 +1207,37 @@ mod tests {
         fn flattened_first_flatrow(&self) -> Option<FlatRow<'_>> {
             self.current_file()?.flattened_rows().into_iter().next()
         }
+    }
+
+    #[test]
+    fn row_scroll_offset_follows_the_order_of_each_view() {
+        let rows = vec![
+            DiffRow::context(1, 1, "c"),
+            DiffRow::modified(2, 2, "a", "b", vec![], vec![]),
+            DiffRow::removed(3, "r"),
+            DiffRow::added(3, "n"),
+            DiffRow::context(4, 4, "c"),
+        ];
+        let one = Hunk::new(1, 1, vec![DiffRow::context(1, 1, "c")], "");
+        let file = FileEntry::new(
+            "f",
+            FileStatus::Modified,
+            vec![one, Hunk::new(1, 1, rows, "")],
+        );
+        let offsets = |view| [0, 1, 3, 4].map(|row| file.row_scroll_offset(view, 1, row));
+        assert_eq!(offsets(ViewMode::Split), [1, 2, 4, 5]);
+        // Inline: c, -a, -r, +b, +n, c, after the first hunk's one line.
+        assert_eq!(offsets(ViewMode::Inline), [1, 4, 5, 6]);
+    }
+
+    #[test]
+    fn our_side_of_a_conflict_is_located_by_its_line() {
+        let rows = vec![DiffRow::removed(5, "ours"), DiffRow::added(7, "theirs")];
+        let mut file = FileEntry::new("f", FileStatus::Conflicted, vec![Hunk::new(4, 4, rows, "")]);
+        assert_eq!(file.locate(5), Some((0, 0)));
+        assert_eq!(file.locate(7), Some((0, 1)));
+        // Elsewhere the old side is not in the working tree at all.
+        file.status = FileStatus::Modified;
+        assert_eq!(file.locate(5), None);
     }
 }

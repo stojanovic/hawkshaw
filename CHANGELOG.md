@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.2.0] - 2026-12-26
+## [0.2.0] - 2026-12-29
 
 ### Added
 
@@ -16,6 +16,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   theirs, `3` keeps both, and `u` brings the markers back. A file is staged once
   its last conflict is settled. Files without markers (edited by hand, binary, or
   deleted on one side) are resolved as a whole.
+- Decisions behind the change can be read during the review. When
+  `.hawkshaw/decisions-log.json` exists, lines with a decision are marked with its
+  Decision4 class, a strip names the decision on the current hunk, and `w` opens
+  them all, ordered answer, migrate, repair, undo.
 
 ### Fixed
 

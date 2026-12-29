@@ -637,6 +637,7 @@ dependencies = [
  "insta",
  "ratatui",
  "serde",
+ "serde_json",
  "similar",
  "syntect",
  "tempfile",

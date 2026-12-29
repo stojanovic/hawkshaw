@@ -15,6 +15,7 @@ use ratatui::text::{Line, Span};
 
 use super::cell::{self, CellTint};
 use super::highlight::Highlighter;
+use crate::decisions::Class;
 use crate::model::{FlatRow, RowKind, Span as ChangeSpan};
 use crate::theme::Palette;
 
@@ -38,6 +39,7 @@ struct Sub<'a> {
     text: &'a str,
     tint: CellTint,
     emphasis: &'a [ChangeSpan],
+    mark: Option<Class>,
 }
 
 /// The context sub-line of a row (present on both sides, no band).
@@ -50,6 +52,7 @@ fn context_sub<'a>(fr: &FlatRow<'a>) -> Sub<'a> {
         text: row.old_text.as_deref().unwrap_or(""),
         tint: CellTint::plain().in_comment(fr.in_comment.new),
         emphasis: &[],
+        mark: fr.mark,
     }
 }
 
@@ -63,6 +66,7 @@ fn removed_sub<'a>(fr: &FlatRow<'a>, on_cursor: bool, palette: &Palette) -> Sub<
         text: row.old_text.as_deref().unwrap_or(""),
         tint: CellTint::removed(on_cursor, palette).in_comment(fr.in_comment.old),
         emphasis: &row.old_spans,
+        mark: None,
     }
 }
 
@@ -76,6 +80,7 @@ fn added_sub<'a>(fr: &FlatRow<'a>, on_cursor: bool, palette: &Palette) -> Sub<'a
         text: row.new_text.as_deref().unwrap_or(""),
         tint: CellTint::added(on_cursor, palette).in_comment(fr.in_comment.new),
         emphasis: &row.new_spans,
+        mark: fr.mark,
     }
 }
 
@@ -224,9 +229,10 @@ fn sub_lines(
         let mut spans = vec![
             Span::styled(bar.to_string(), bar_style),
             Span::styled(old_gutter, gut_style),
-            Span::styled(new_gutter, gut_style),
-            sign_span(sign, sub.tint, palette),
         ];
+        let mark = sub.mark.filter(|_| first);
+        spans.extend(cell::marked_gutter(new_gutter, mark, gut_style, palette));
+        spans.push(sign_span(sign, sub.tint, palette));
         spans.extend(cell);
         lines.push(Line::from(spans));
     }
@@ -258,6 +264,7 @@ mod tests {
                 hunk_idx: 0,
                 row,
                 in_comment: Default::default(),
+                mark: None,
             })
             .collect()
     }
@@ -272,6 +279,7 @@ mod tests {
             hunk_idx: 0,
             row: &hunk.rows[0],
             in_comment: Default::default(),
+            mark: None,
         };
         row_lines(
             &fr,

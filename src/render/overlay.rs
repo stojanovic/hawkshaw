@@ -24,6 +24,7 @@ const HELP: &[&str] = &[
     "  u            undo last verdict",
     "  c            copy file + hunk to clipboard",
     "  i / I        ignore untracked file / containing directory",
+    "  w            why: the decisions behind the change",
     "",
     "  r            refresh        ?   this help        q   quit",
 ];

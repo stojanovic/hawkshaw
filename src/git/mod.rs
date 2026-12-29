@@ -15,6 +15,7 @@ use std::path::Path;
 use anyhow::{bail, Context, Result};
 use git2::{Repository, RepositoryOpenFlags};
 
+use crate::decisions::{self, Log};
 use crate::model::{FileEntry, Hunk};
 
 pub use conflict::{Choice, Resolution};
@@ -144,6 +145,10 @@ pub trait VerdictApply {
     fn resolve(&self, _file: &FileEntry, _hunk_idx: usize, _choice: Choice) -> Result<Resolution> {
         bail!("resolving conflicts is not supported by this verdict sink")
     }
+    /// Read the decision log. Most sinks have none.
+    fn decisions(&self) -> Log {
+        Log::default()
+    }
     /// Reverse a previous `resolve` (for undo).
     fn unresolve(&self, _file: &FileEntry, _resolution: &Resolution) -> Result<()> {
         bail!("resolving conflicts is not supported by this verdict sink")
@@ -171,6 +176,12 @@ impl VerdictApply for Repo {
     }
     fn resolve(&self, file: &FileEntry, hunk_idx: usize, choice: Choice) -> Result<Resolution> {
         conflict::resolve(&self.inner, file, hunk_idx, choice)
+    }
+    fn decisions(&self) -> Log {
+        self.inner
+            .workdir()
+            .map(decisions::load)
+            .unwrap_or_default()
     }
     fn unresolve(&self, file: &FileEntry, resolution: &Resolution) -> Result<()> {
         conflict::unresolve(&self.inner, file, resolution)
@@ -216,6 +227,7 @@ mod tests {
             err.to_string().contains("not supported"),
             "unexpected message: {err}"
         );
+        assert_eq!(sink.decisions(), Log::default());
         // Likewise for conflicts.
         let err = sink.resolve(&file, 0, Choice::Ours).unwrap_err();
         assert!(err.to_string().contains("not supported"));
