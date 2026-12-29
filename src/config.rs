@@ -95,13 +95,22 @@ pub struct Args {
     pub config_path: Option<PathBuf>,
     pub help: bool,
     pub version: bool,
-    /// `decision-file lint`: check the decision log instead of reviewing.
-    pub lint: bool,
+    /// `decision-file …`: work on the decision log instead of reviewing.
+    pub decision_file: Option<DecisionFile>,
+}
+
+/// What `hawkshaw decision-file` can do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DecisionFile {
+    /// Check the log.
+    Lint,
+    /// Take the reviewed decisions out of it.
+    Clean,
 }
 
 /// Parse the program arguments (already excluding argv[0]). Accepts
 /// `--version`/`-V`, `--help`/`-h`, `--config <path>` (or `--config=<path>`), and
-/// the command `decision-file lint`; any other argument is an error. Takes a concrete slice rather than a generic
+/// the commands `decision-file lint` and `decision-file clean`; any other argument is an error. Takes a concrete slice rather than a generic
 /// iterator so it has a single monomorphisation.
 pub fn parse_args(args: &[String]) -> Result<Args> {
     let mut parsed = Args::default();
@@ -111,8 +120,9 @@ pub fn parse_args(args: &[String]) -> Result<Args> {
             "--version" | "-V" => parsed.version = true,
             "--help" | "-h" => parsed.help = true,
             "decision-file" => match it.next().map(String::as_str) {
-                Some("lint") => parsed.lint = true,
-                _ => bail!("usage: hawkshaw decision-file lint"),
+                Some("lint") => parsed.decision_file = Some(DecisionFile::Lint),
+                Some("clean") => parsed.decision_file = Some(DecisionFile::Clean),
+                _ => bail!("usage: hawkshaw decision-file lint | clean"),
             },
             "--config" => {
                 let p = it.next().context("--config requires a path argument")?;
@@ -250,9 +260,12 @@ mod tests {
     }
 
     #[test]
-    fn parse_args_reads_the_lint_command() {
+    fn parse_args_reads_the_decision_file_commands() {
         let args = parse_args(&argv(&["decision-file", "lint", "--config=a.toml"])).unwrap();
-        assert!(args.lint);
+        assert_eq!(args.decision_file, Some(DecisionFile::Lint));
+        let args = parse_args(&argv(&["decision-file", "clean"])).unwrap();
+        assert_eq!(args.decision_file, Some(DecisionFile::Clean));
+        let args = parse_args(&argv(&["decision-file", "lint", "--config=a.toml"])).unwrap();
         assert_eq!(args.config_path, Some(PathBuf::from("a.toml")));
         assert!(parse_args(&argv(&["decision-file"])).is_err());
         assert!(parse_args(&argv(&["decision-file", "fix"])).is_err());

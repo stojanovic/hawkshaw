@@ -25,7 +25,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   not valid, ready for a Claude Code or Codex hook. The `decisions` setting says
   where the log is.
 - With `clear_reviewed = true`, decisions are marked as reviewed in the log when
-  their code is dealt with, and the next review clears them out.
+  their code is dealt with, and the next review clears them out. `hawkshaw
+  decision-file clean` does so right away, for a `post-commit` hook.
 
 ### Fixed
 

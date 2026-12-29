@@ -215,6 +215,21 @@ hawkshaw leaves the log alone unless you set `clear_reviewed = true` in the
 2. The next time hawkshaw starts, it removes the marked decisions, except one whose
    code is among the changes again, such as after you unstaged it.
 
+To clear them as soon as you commit instead of at the next start, run
+`hawkshaw decision-file clean` in a `post-commit` hook. It does step 2 on its own,
+and says nothing when there is nothing to clear. With plain git, put this in
+`.git/hooks/post-commit` and make it executable with `chmod +x`:
+
+```sh
+#!/bin/sh
+hawkshaw decision-file clean
+```
+
+With [Husky](https://typicode.github.io/husky/), put the last line in
+`.husky/post-commit`. The hook only removes what a review has marked, so it needs
+`clear_reviewed = true` as well, and a commit you did not review leaves the log as
+it is.
+
 ### Checking the log
 
 ```sh

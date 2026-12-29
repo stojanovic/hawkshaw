@@ -19,6 +19,7 @@ use ratatui::backend::CrosstermBackend;
 use ratatui::Terminal;
 
 use hawkshaw::app_loop::{completion_message, run, summary_line, EventSource};
+use hawkshaw::config::DecisionFile;
 use hawkshaw::decisions;
 use hawkshaw::git::{Repo, VerdictApply};
 use hawkshaw::lint::{lint, Outcome};
@@ -182,6 +183,8 @@ const COMMANDS: &str = "  hawkshaw                  review the current repositor
   hawkshaw decision-file lint
                             check the decision log; exits with 2 if it is
                             not valid
+  hawkshaw decision-file clean
+                            take the reviewed decisions out of the log
   hawkshaw --help           show this help
   hawkshaw --version        show the version
 ";
@@ -255,6 +258,25 @@ fn lint_decisions(repo: &Repo, path: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Silent when there is nothing to do, since it is meant for a git hook.
+fn clean_decisions(repo: &Repo, path: &Path) -> anyhow::Result<()> {
+    let root = repo
+        .root()
+        .context("a bare repository has no decision log")?;
+    let log = repo.decisions(path);
+    if let Some(notice) = log.notice {
+        anyhow::bail!(notice);
+    }
+    let mut app = App::new(repo.snapshot()?);
+    app.set_decisions(log);
+    let cleared = app.clear_reviewed();
+    decisions::remove(root, path, &cleared)?;
+    if !cleared.is_empty() {
+        println!("reviewed decisions cleared: {}", cleared.len());
+    }
+    Ok(())
+}
+
 fn main() -> anyhow::Result<()> {
     let argv: Vec<String> = std::env::args().skip(1).collect();
     let args = hawkshaw::config::parse_args(&argv)?;
@@ -273,8 +295,10 @@ fn main() -> anyhow::Result<()> {
     let config = hawkshaw::config::load(args.config_path.as_deref())?;
 
     let repo = Repo::open(".")?;
-    if args.lint {
-        return lint_decisions(&repo, &config.decisions);
+    match args.decision_file {
+        Some(DecisionFile::Lint) => return lint_decisions(&repo, &config.decisions),
+        Some(DecisionFile::Clean) => return clean_decisions(&repo, &config.decisions),
+        None => {}
     }
     let files = repo.snapshot()?;
     let clean = files.is_empty();
