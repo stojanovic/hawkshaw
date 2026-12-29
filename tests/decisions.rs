@@ -98,16 +98,16 @@ fn lines_are_marked_in_both_views_and_stay_marked_once_staged() {
             .filter(|l| l.contains("changed late"))
             .collect();
         // The log said line 18; the text is what found it.
-        let bookmarked = |l: &String| l.starts_with("A▶") && l.contains(" 20 ");
+        let bookmarked = |l: &String| l.starts_with(" A ▶") && l.contains(" 20 ");
         assert!(marked.iter().any(bookmarked), "{marked:?}");
     }
     press(&mut app, &repo, KeyCode::Char('Y'));
     app.goto_file(0);
     app.goto_hunk(1);
-    assert!(screen(&app).iter().any(|l| l.starts_with("A▶")));
+    assert!(screen(&app).iter().any(|l| l.starts_with(" A ▶")));
     // Two decisions on one line: the more serious one marks it.
     app.goto_file(1);
-    assert!(screen(&app).iter().any(|l| l.starts_with("A▶")));
+    assert!(screen(&app).iter().any(|l| l.starts_with(" A ▶")));
     // The half that is still unstaged keeps its marks in a new session too.
     let app = open(&repo);
     assert_eq!(app.files.len(), 1);

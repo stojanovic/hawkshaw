@@ -78,12 +78,10 @@ pub struct Palette {
     pub help_fg: Color,
     pub confirm_fg: Color,
     /// Decision classes, from the one that matters most to the least.
-    pub answer: Color,
-    pub migrate: Color,
-    pub repair: Color,
-    pub undo: Color,
-    /// Text on `undo`, the one class dark enough to need its own.
-    pub undo_fg: Color,
+    pub answer: Accent,
+    pub migrate: Accent,
+    pub repair: Accent,
+    pub undo: Accent,
     /// The point of a bookmark, drawn in the colour of its class.
     pub bookmark_tip: char,
 }
@@ -120,7 +118,6 @@ impl Default for Palette {
             migrate: MIGRATE,
             repair: REPAIR,
             undo: UNDO,
-            undo_fg: Color::Rgb(0, 0, 0),
             bookmark_tip: TIP,
         }
     }
@@ -167,7 +164,6 @@ impl Palette {
             migrate: MIGRATE,
             repair: REPAIR,
             undo: UNDO,
-            undo_fg: Color::Rgb(0, 0, 0),
             bookmark_tip: TIP,
         }
     }
@@ -203,11 +199,10 @@ impl Palette {
             help_fg: Color::Rgb(200, 200, 200),
             confirm_fg: Color::Rgb(245, 245, 245),
             // Without hues, brightness ranks the classes, in even steps.
-            answer: Color::Rgb(255, 255, 255),
-            migrate: Color::Rgb(195, 195, 195),
-            repair: Color::Rgb(135, 135, 135),
-            undo: Color::Rgb(75, 75, 75),
-            undo_fg: Color::Rgb(255, 255, 255),
+            answer: accent(255, 255, 255, BLACK),
+            migrate: accent(195, 195, 195, BLACK),
+            repair: accent(135, 135, 135, BLACK),
+            undo: accent(75, 75, 75, WHITE),
             bookmark_tip: TIP,
         }
     }
@@ -283,12 +278,29 @@ pub const CONFIRM_FG: Color = Color::Rgb(255, 255, 0);
 pub const TIP: char = '▶';
 pub const POWERLINE_TIP: char = '\u{e0b0}';
 
-/// Decision classes. None is red or green, which already mean removed and added,
-/// and they fade from the class that matters most to the least.
-pub const ANSWER: Color = Color::Rgb(255, 110, 220);
-pub const MIGRATE: Color = Color::Rgb(255, 180, 60);
-pub const REPAIR: Color = Color::Rgb(120, 180, 255);
-pub const UNDO: Color = Color::Rgb(150, 150, 150);
+/// The colour of a decision class, and that of the text on it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Accent {
+    pub bg: Color,
+    pub fg: Color,
+}
+
+const fn accent(r: u8, g: u8, b: u8, fg: Color) -> Accent {
+    Accent {
+        bg: Color::Rgb(r, g, b),
+        fg,
+    }
+}
+
+const BLACK: Color = Color::Rgb(0, 0, 0);
+const WHITE: Color = Color::Rgb(255, 255, 255);
+
+/// Decision classes: one magenta, brightest for the class that matters most, and
+/// grey for the one that hardly does.
+pub const ANSWER: Accent = accent(255, 110, 220, BLACK);
+pub const MIGRATE: Accent = accent(205, 70, 170, BLACK);
+pub const REPAIR: Accent = accent(125, 40, 105, WHITE);
+pub const UNDO: Accent = accent(90, 90, 90, WHITE);
 
 #[cfg(test)]
 mod tests {
@@ -397,6 +409,19 @@ mod tests {
             ] {
                 let ratio = contrast(fg, bg);
                 assert!(ratio >= 4.5, "{fg:?} on {bg:?} is only {ratio:.2}");
+            }
+        }
+    }
+
+    #[test]
+    fn decision_labels_are_readable_in_every_theme() {
+        for theme in [Theme::Default, Theme::Minimal, Theme::Noir] {
+            let p = theme.palette();
+            for accent in [p.answer, p.migrate, p.repair, p.undo] {
+                assert!(
+                    contrast(accent.fg, accent.bg) >= 4.5,
+                    "{theme:?} {accent:?}"
+                );
             }
         }
     }

@@ -12,7 +12,7 @@
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::Span;
 
-use super::decisions::{class_color, filled_style};
+use super::decisions::{class_accent, class_style};
 use super::highlight::Highlighter;
 use crate::model::{Margin, RowKind, Span as ChangeSpan};
 use crate::theme::{self, Palette};
@@ -330,21 +330,22 @@ pub fn gutter(lineno: Option<u32>, gutter_w: usize) -> String {
     }
 }
 
-/// Cells a present margin takes: the bookmark's letter and its tip.
-pub const MARGIN_WIDTH: usize = 2;
+/// Cells a present margin takes: a bookmark's letter, spaced, and its tip.
+pub const MARGIN_WIDTH: usize = 4;
 
 /// The margin beside one visual line. A bookmark is a filled arrow, pointing at
-/// the line, with the letter of its class on it. It is filled in the flat themes
-/// too: it lies outside the diff, and the shape is what makes it a bookmark.
+/// the line, with the letter of its class on it.
 pub fn margin_spans(margin: Margin, palette: &Palette) -> Vec<Span<'static>> {
     match margin {
         Margin::Absent => Vec::new(),
         Margin::Blank => vec![Span::raw(" ".repeat(MARGIN_WIDTH))],
         Margin::Bookmark(class) => {
-            let color = class_color(class, palette);
             vec![
-                Span::styled(class.mark().to_string(), filled_style(class, palette)),
-                Span::styled(palette.bookmark_tip.to_string(), Style::default().fg(color)),
+                Span::styled(format!(" {} ", class.mark()), class_style(class, palette)),
+                Span::styled(
+                    palette.bookmark_tip.to_string(),
+                    Style::default().fg(class_accent(class, palette).bg),
+                ),
             ]
         }
     }

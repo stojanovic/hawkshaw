@@ -163,8 +163,8 @@ put each one right. The classes come from
 matter most come first: **answer**, **migrate**, **repair**, **undo**.
 
 - A line with a decision has a bookmark at the far left, an arrow with the letter
-  of its class (`A`, `M`, `R`, `U`). In the greyscale `noir` theme the brightest
-  matters most.
+  of its class (`A`, `M`, `R`, `U`). The brighter it is, the more it matters:
+  shades of magenta, and grey for undo. The `noir` theme uses greys throughout.
 - The strip above the footer names the most serious decision on the current hunk.
 - `w` opens the panel: every decision, with its problem, reasoning, and places.
   Move with `j`/`k`, pick a place with `h`/`l`, press `Enter` to go to it, and
