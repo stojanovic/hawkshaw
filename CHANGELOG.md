@@ -17,7 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   its last conflict is settled. Files without markers (edited by hand, binary, or
   deleted on one side) are resolved as a whole.
 - Decisions behind the change can be read during the review. When
-  `.hawkshaw/decisions-log.json` exists, lines with a decision are marked with its
+  `.hawkshaw/decisions-log.json` exists, lines with a decision are bookmarked with its
   Decision4 class, a strip names the decision on the current hunk, and `w` opens
   them all, ordered answer, migrate, repair, undo.
 

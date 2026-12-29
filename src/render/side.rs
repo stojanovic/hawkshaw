@@ -93,10 +93,10 @@ pub fn row_lines(
             bar_style = bar_style.bg(bg);
         }
 
-        let mut spans = vec![
-            Span::styled(cursor.to_string(), bar_style),
-            Span::styled(old_gutter, old_gutter_style),
-        ];
+        let margin = if first { fr.margin } else { fr.margin.blank() };
+        let mut spans = cell::margin_spans(margin, palette);
+        spans.push(Span::styled(cursor.to_string(), bar_style));
+        spans.push(Span::styled(old_gutter, old_gutter_style));
         spans.extend(
             old_cells
                 .get(i)
@@ -104,13 +104,7 @@ pub fn row_lines(
                 .unwrap_or_else(|| old_blank.clone()),
         );
         spans.push(Span::styled(" │ ".to_string(), cell::gutter_style(palette)));
-        let mark = fr.mark.filter(|_| first);
-        spans.extend(cell::marked_gutter(
-            new_gutter,
-            mark,
-            new_gutter_style,
-            palette,
-        ));
+        spans.push(Span::styled(new_gutter, new_gutter_style));
         spans.extend(
             new_cells
                 .get(i)
@@ -140,7 +134,7 @@ mod tests {
             hunk_idx: 0,
             row: &hunk.rows[0],
             in_comment: Default::default(),
-            mark: None,
+            margin: crate::model::Margin::Absent,
         };
         row_lines(
             &fr,
@@ -365,7 +359,7 @@ mod tests {
             hunk_idx: 0,
             row: &hunk.rows[0],
             in_comment: Default::default(),
-            mark: None,
+            margin: crate::model::Margin::Absent,
         };
         let lines = row_lines(
             &fr,

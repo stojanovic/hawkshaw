@@ -13,7 +13,7 @@ use serde::Deserialize;
 use crate::config::Config;
 use crate::decisions::{Class, Decision, Log};
 use crate::git::Resolution;
-use crate::theme::{Palette, Theme};
+use crate::theme::{self, Palette, Theme};
 
 /// The git status of a file in scope for review. Already-staged files are out
 /// of scope and never represented here (see spec "Scope of files shown").
@@ -208,8 +208,30 @@ pub struct FlatRow<'a> {
     pub hunk_idx: usize,
     pub row: &'a DiffRow,
     pub in_comment: InComment,
-    /// The class of the most serious decision about this row's new line.
-    pub mark: Option<Class>,
+    /// What the margin beside this row shows.
+    pub margin: Margin,
+}
+
+/// The margin at the far left of the diff, where decisions are bookmarked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Margin {
+    /// No decision log, so no margin either: the diff gets the whole width.
+    #[default]
+    Absent,
+    /// Nothing was decided about this line.
+    Blank,
+    /// The class of the most serious decision about this line.
+    Bookmark(Class),
+}
+
+impl Margin {
+    /// The same margin beside a line that carries no bookmark.
+    pub fn blank(self) -> Margin {
+        match self {
+            Margin::Absent => Margin::Absent,
+            _ => Margin::Blank,
+        }
+    }
 }
 
 /// Whether each side of a row starts inside a block comment opened on an earlier
@@ -281,7 +303,7 @@ impl FileEntry {
                     hunk_idx,
                     row,
                     in_comment: InComment::default(),
-                    mark: None,
+                    margin: Margin::Absent,
                 });
             }
         }
@@ -530,6 +552,9 @@ impl App {
         self.view_pref = config.view;
         self.theme = config.theme;
         self.palette = config.theme.palette();
+        if config.powerline {
+            self.palette.bookmark_tip = theme::POWERLINE_TIP;
+        }
     }
 
     /// Swap in a fresh snapshot, keeping the file position if it is still valid
@@ -574,8 +599,17 @@ impl App {
             .map(|(i, _)| i)
     }
 
+    /// The margin beside a row of the current file.
+    pub fn margin_at(&self, row: &DiffRow) -> Margin {
+        if self.decisions.is_empty() {
+            return Margin::Absent;
+        }
+        let class = row.new_lineno.and_then(|line| self.class_at(line));
+        class.map_or(Margin::Blank, Margin::Bookmark)
+    }
+
     /// The most serious class of decision about `line` of the current file.
-    pub fn mark_at(&self, line: u32) -> Option<Class> {
+    fn class_at(&self, line: u32) -> Option<Class> {
         // In review order, so the first match is the most serious.
         self.decisions
             .iter()
@@ -1138,10 +1172,20 @@ mod tests {
         app.apply_config(&Config {
             theme: Theme::Noir,
             view: ViewPref::Inline,
+            powerline: false,
         });
         assert_eq!(app.view_pref, ViewPref::Inline);
         assert_eq!(app.theme, Theme::Noir);
         assert_eq!(app.palette, Palette::noir());
+
+        // A Powerline font changes the bookmark and nothing else.
+        app.apply_config(&Config {
+            powerline: true,
+            ..Config::default()
+        });
+        assert_eq!(app.palette.bookmark_tip, theme::POWERLINE_TIP);
+        app.palette.bookmark_tip = theme::TIP;
+        assert_eq!(app.palette, Palette::default());
 
         // An all-defaults config restores the default pref, theme, and palette.
         app.apply_config(&Config::default());

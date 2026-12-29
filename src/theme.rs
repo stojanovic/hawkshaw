@@ -82,6 +82,10 @@ pub struct Palette {
     pub migrate: Color,
     pub repair: Color,
     pub undo: Color,
+    /// Text on `undo`, the one class dark enough to need its own.
+    pub undo_fg: Color,
+    /// The point of a bookmark, drawn in the colour of its class.
+    pub bookmark_tip: char,
 }
 
 impl Default for Palette {
@@ -116,6 +120,8 @@ impl Default for Palette {
             migrate: MIGRATE,
             repair: REPAIR,
             undo: UNDO,
+            undo_fg: Color::Rgb(0, 0, 0),
+            bookmark_tip: TIP,
         }
     }
 }
@@ -161,6 +167,8 @@ impl Palette {
             migrate: MIGRATE,
             repair: REPAIR,
             undo: UNDO,
+            undo_fg: Color::Rgb(0, 0, 0),
+            bookmark_tip: TIP,
         }
     }
 
@@ -194,10 +202,13 @@ impl Palette {
             overlay_bg: Color::Black,
             help_fg: Color::Rgb(200, 200, 200),
             confirm_fg: Color::Rgb(245, 245, 245),
+            // Without hues, brightness ranks the classes, in even steps.
             answer: Color::Rgb(255, 255, 255),
-            migrate: Color::Rgb(205, 205, 205),
-            repair: Color::Rgb(160, 160, 160),
-            undo: Color::Rgb(125, 125, 125),
+            migrate: Color::Rgb(195, 195, 195),
+            repair: Color::Rgb(135, 135, 135),
+            undo: Color::Rgb(75, 75, 75),
+            undo_fg: Color::Rgb(255, 255, 255),
+            bookmark_tip: TIP,
         }
     }
 }
@@ -265,6 +276,12 @@ pub const HEADER_BG: Color = Color::Rgb(0, 255, 255);
 pub const OVERLAY_BG: Color = Color::Black;
 pub const HELP_FG: Color = Color::Rgb(230, 230, 230);
 pub const CONFIRM_FG: Color = Color::Rgb(255, 255, 0);
+
+/// The point of a bookmark. Any font has the first; the second fills its cell, so
+/// that the bookmark is one solid arrow, but needs a font (or a terminal) with the
+/// Powerline symbols, and shows as an empty box without.
+pub const TIP: char = '▶';
+pub const POWERLINE_TIP: char = '\u{e0b0}';
 
 /// Decision classes. None is red or green, which already mean removed and added,
 /// and they fade from the class that matters most to the least.

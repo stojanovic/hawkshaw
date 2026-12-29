@@ -162,8 +162,9 @@ put each one right. The classes come from
 [Decision4](https://github.com/Habitat-Thinking/decision4), and the ones that
 matter most come first: **answer**, **migrate**, **repair**, **undo**.
 
-- A line with a decision has the letter of its class (`A`, `M`, `R`, `U`) beside
-  its line number.
+- A line with a decision has a bookmark at the far left, an arrow with the letter
+  of its class (`A`, `M`, `R`, `U`). In the greyscale `noir` theme the brightest
+  matters most.
 - The strip above the footer names the most serious decision on the current hunk.
 - `w` opens the panel: every decision, with its problem, reasoning, and places.
   Move with `j`/`k`, pick a place with `h`/`l`, press `Enter` to go to it, and
@@ -233,12 +234,13 @@ hawkshaw --config ./review.toml
 hawkshaw --config=./review.toml
 ```
 
-The file takes two optional keys:
+The file takes three optional keys:
 
 | Key | Values | Default | Meaning |
 |-----|--------|---------|---------|
 | `theme` | `default`, `minimal`, `noir` | `default` | colour scheme |
 | `view` | `auto`, `split`, `inline` | `auto` | diff layout |
+| `powerline` | `true`, `false` | `false` | draw [decision](#decisions) bookmarks as solid arrows |
 
 **`theme`** picks the palette. `default` is a dark, syntax-friendly scheme with
 green and red backgrounds on the focused changed lines. `minimal` is
@@ -254,7 +256,11 @@ width and takes the side-by-side **split** at 120 columns or wider, unified
 `split` and `inline` pin one layout. The `t` key cycles the preference at
 runtime, from `auto` to `split` to `inline`.
 
-Both keys are optional. An omitted key falls back to its default, and a missing
+**`powerline`** fills in the point of a bookmark, so that it is one solid arrow.
+It needs a terminal or font with the Powerline symbols; without them the point
+shows as an empty box.
+
+Every key is optional. An omitted key falls back to its default, and a missing
 config file is fine, since the defaults apply throughout. An invalid config, an
 unknown value or malformed TOML, makes hawkshaw exit with a clear error before
 it starts rather than quietly ignoring what you wrote.

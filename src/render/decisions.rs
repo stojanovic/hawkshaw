@@ -2,7 +2,7 @@
 //! that lists every decision with the reasoning behind the selected one.
 
 use ratatui::layout::Rect;
-use ratatui::style::{Modifier, Style};
+use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Clear, Paragraph};
 use ratatui::Frame;
@@ -15,19 +15,36 @@ use crate::theme::Palette;
 pub const HINT: &str =
     " j/k decision · h/l place · Enter go to place · Space/b scroll · w or Esc close";
 
-/// The style of a class wherever it is named. Flat themes paint no backgrounds.
-pub fn class_style(class: Class, palette: &Palette) -> Style {
-    let color = match class {
+pub fn class_color(class: Class, palette: &Palette) -> Color {
+    match class {
         Class::Answer => palette.answer,
         Class::Migrate => palette.migrate,
         Class::Repair | Class::Unknown => palette.repair,
         Class::Undo => palette.undo,
+    }
+}
+
+/// Text on a patch of the class's colour.
+pub fn filled_style(class: Class, palette: &Palette) -> Style {
+    let fg = match class {
+        Class::Undo => palette.undo_fg,
+        _ => palette.header_fg,
     };
-    let style = Style::default().add_modifier(Modifier::BOLD);
+    Style::default()
+        .fg(fg)
+        .bg(class_color(class, palette))
+        .add_modifier(Modifier::BOLD)
+}
+
+/// The style of a class wherever it is named. Flat themes paint no backgrounds
+/// behind text.
+fn class_style(class: Class, palette: &Palette) -> Style {
     if palette.flat {
-        style.fg(color)
+        Style::default()
+            .fg(class_color(class, palette))
+            .add_modifier(Modifier::BOLD)
     } else {
-        style.fg(palette.header_fg).bg(color)
+        filled_style(class, palette)
     }
 }
 
@@ -241,7 +258,7 @@ fn wrap(text: &str, width: usize) -> Vec<String> {
 mod tests {
     use super::*;
     use crate::decisions::{Id, Log};
-    use crate::model::{DecisionView, DiffRow, FileEntry, FileStatus, Hunk, Mode};
+    use crate::model::{DecisionView, DiffRow, FileEntry, FileStatus, Hunk, Mode, ViewMode};
     use crate::render::{render, Highlighter};
     use crate::theme::Theme;
     use ratatui::backend::TestBackend;
@@ -397,5 +414,45 @@ mod tests {
         assert_eq!(wrap("a abcdef", 4), ["a", "abcd", "ef"]);
         assert_eq!(wrap("one\n\ntwo", 9), ["one", "", "two"]);
         assert!(wrap(" ", 9).is_empty());
+    }
+
+    #[test]
+    fn a_bookmark_marks_only_the_first_line_of_a_wrapped_row() {
+        let long = "x".repeat(60);
+        let hunk = Hunk::new(1, 1, vec![DiffRow::added(1, &long)], "");
+        let mut app = App::new(vec![FileEntry::new(
+            "f.rs",
+            FileStatus::Modified,
+            vec![hunk],
+        )]);
+        let plain = screen(&app, 50, 12);
+        assert!(plain[1].starts_with('▌'), "no log, no margin: {}", plain[1]);
+        app.set_decisions(Log {
+            decisions: vec![decision(1, Class::Repair, vec![place("f.rs", 1, Some(1))])],
+            notice: None,
+        });
+        for view in [ViewMode::Split, ViewMode::Inline] {
+            app.view = view;
+            let lines = screen(&app, 50, 12);
+            assert!(lines[1].starts_with("R▶▌"), "{}", lines[1]);
+            assert!(lines[2].starts_with("    ") && lines[2].contains('x'));
+            // The margin came out of the text's width: nothing is cut off.
+            let shown: usize = lines.iter().map(|l| l.matches('x').count()).sum();
+            assert_eq!(shown, 60);
+        }
+    }
+
+    #[test]
+    fn noir_ranks_classes_from_bright_to_dark() {
+        let noir = Theme::Noir.palette();
+        let shades = [Class::Answer, Class::Migrate, Class::Repair, Class::Undo]
+            .map(|class| format!("{:?}", class_color(class, &noir)));
+        let expected = [255, 195, 135, 75].map(|v| format!("Rgb({v}, {v}, {v})"));
+        assert_eq!(shades, expected);
+        // The letter stays readable at the dark end.
+        assert_ne!(
+            filled_style(Class::Undo, &noir).fg,
+            filled_style(Class::Answer, &noir).fg
+        );
     }
 }

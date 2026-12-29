@@ -10,7 +10,7 @@ use ratatui::text::Line;
 use ratatui::widgets::Paragraph;
 use ratatui::Frame;
 
-use super::cell::MIN_GUTTER;
+use super::cell::{MARGIN_WIDTH, MIN_GUTTER};
 use super::highlight::Highlighter;
 use super::{comments, inline, side};
 use crate::model::{App, DiffRow, FileEntry, FlatRow, RowKind, ViewMode};
@@ -53,11 +53,7 @@ fn visible_lines(
         .or_else(|| file.path.file_name().and_then(|n| n.to_str()))
         .unwrap_or("");
     let gutter_w = gutter_width(file);
-    // Split shares the width between two columns; inline gives it all to one.
-    let col_width = match app.view {
-        ViewMode::Split => side::column_width(width, gutter_w),
-        ViewMode::Inline => inline::text_width(width, gutter_w),
-    };
+    let col_width = col_width_for(app, file, width);
     let scroll = app.scroll.min(max_scroll(app, width, height));
 
     let mut lines = Vec::new();
@@ -88,7 +84,7 @@ fn visible_lines(
                 hunk_idx,
                 row,
                 in_comment,
-                mark: row.new_lineno.and_then(|line| app.mark_at(line)),
+                margin: app.margin_at(row),
             })
             .collect();
         match app.view {
@@ -245,10 +241,17 @@ fn unit_heights(file: &FileEntry, view: ViewMode, col_width: usize) -> Vec<usize
     heights
 }
 
-/// The text-column width for the active view at terminal width `width`.
-fn col_width_for(file: &FileEntry, view: ViewMode, width: usize) -> usize {
+/// The text-column width for the active view at terminal width `width`. Split
+/// shares the width between two columns; inline gives it all to one.
+fn col_width_for(app: &App, file: &FileEntry, width: usize) -> usize {
     let gutter_w = gutter_width(file);
-    match view {
+    let margin = if app.decisions.is_empty() {
+        0
+    } else {
+        MARGIN_WIDTH
+    };
+    let width = width.saturating_sub(margin);
+    match app.view {
         ViewMode::Split => side::column_width(width, gutter_w),
         ViewMode::Inline => inline::text_width(width, gutter_w),
     }
@@ -265,7 +268,7 @@ pub fn max_scroll(app: &App, width: usize, height: usize) -> usize {
     let Some(file) = app.current_file() else {
         return 0;
     };
-    let heights = unit_heights(file, app.view, col_width_for(file, app.view, width));
+    let heights = unit_heights(file, app.view, col_width_for(app, file, width));
     // Include tail units until one more would overflow the viewport; the last
     // unit is always included so something stays on screen even if it is taller
     // than the viewport on its own.
@@ -291,7 +294,7 @@ pub fn scroll_down(app: &App, width: usize, from: usize, lines: usize) -> usize 
     let Some(file) = app.current_file() else {
         return from;
     };
-    let heights = unit_heights(file, app.view, col_width_for(file, app.view, width));
+    let heights = unit_heights(file, app.view, col_width_for(app, file, width));
     let mut u = from.min(heights.len());
     let mut acc = 0;
     while u < heights.len() && acc < lines {
@@ -307,7 +310,7 @@ pub fn scroll_up(app: &App, width: usize, from: usize, lines: usize) -> usize {
     let Some(file) = app.current_file() else {
         return from;
     };
-    let heights = unit_heights(file, app.view, col_width_for(file, app.view, width));
+    let heights = unit_heights(file, app.view, col_width_for(app, file, width));
     let mut u = from.min(heights.len());
     let mut acc = 0;
     while u > 0 && acc < lines {

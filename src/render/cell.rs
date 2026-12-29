@@ -12,10 +12,9 @@
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::Span;
 
-use super::decisions::class_style;
+use super::decisions::{class_color, filled_style};
 use super::highlight::Highlighter;
-use crate::decisions::Class;
-use crate::model::{RowKind, Span as ChangeSpan};
+use crate::model::{Margin, RowKind, Span as ChangeSpan};
 use crate::theme::{self, Palette};
 
 /// The minimum line-number gutter width (in digits).
@@ -331,22 +330,24 @@ pub fn gutter(lineno: Option<u32>, gutter_w: usize) -> String {
     }
 }
 
-/// A gutter for the new side: the line number, and in the space after it the
-/// mark of a decision about that line.
-pub fn marked_gutter(
-    gutter: String,
-    mark: Option<Class>,
-    style: Style,
-    palette: &Palette,
-) -> Vec<Span<'static>> {
-    let Some(class) = mark else {
-        return vec![Span::styled(gutter, style)];
-    };
-    let number = gutter[..gutter.len() - 1].to_string();
-    vec![
-        Span::styled(number, style),
-        Span::styled(class.mark().to_string(), class_style(class, palette)),
-    ]
+/// Cells a present margin takes: the bookmark's letter and its tip.
+pub const MARGIN_WIDTH: usize = 2;
+
+/// The margin beside one visual line. A bookmark is a filled arrow, pointing at
+/// the line, with the letter of its class on it. It is filled in the flat themes
+/// too: it lies outside the diff, and the shape is what makes it a bookmark.
+pub fn margin_spans(margin: Margin, palette: &Palette) -> Vec<Span<'static>> {
+    match margin {
+        Margin::Absent => Vec::new(),
+        Margin::Blank => vec![Span::raw(" ".repeat(MARGIN_WIDTH))],
+        Margin::Bookmark(class) => {
+            let color = class_color(class, palette);
+            vec![
+                Span::styled(class.mark().to_string(), filled_style(class, palette)),
+                Span::styled(palette.bookmark_tip.to_string(), Style::default().fg(color)),
+            ]
+        }
+    }
 }
 
 /// A blank gutter of the same width as [`gutter`].

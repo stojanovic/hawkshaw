@@ -2,9 +2,9 @@
 //! locates it.
 //!
 //! The file lives at `~/.hawkshaw/config.toml` by default and may be pointed
-//! elsewhere with `--config <path>`. It selects the colour [`Theme`] and the
-//! view [`ViewPref`]; both keys are optional and fall back to the original
-//! defaults. Parsing and loading live in the library (not the coverage-excluded
+//! elsewhere with `--config <path>`. It selects the colour [`Theme`], the
+//! view [`ViewPref`], and the bookmark shape; every key is optional and falls back
+//! to the original defaults. Parsing and loading live in the library (not the coverage-excluded
 //! binary) so they are unit-testable.
 
 use std::path::{Path, PathBuf};
@@ -16,7 +16,7 @@ use crate::model::ViewPref;
 use crate::theme::Theme;
 
 /// The deserialised config file. Missing keys take their type default
-/// (`theme = "default"`, `view = "auto"`); unknown keys are rejected so a
+/// (`theme = "default"`, `view = "auto"`, `powerline = false`); unknown keys are rejected so a
 /// typo such as `screen = …` fails loudly rather than being silently ignored.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
 #[serde(deny_unknown_fields, default)]
@@ -25,6 +25,8 @@ pub struct Config {
     pub theme: Theme,
     /// View preference: `auto` (pick from terminal width), `split`, or `inline`.
     pub view: ViewPref,
+    /// Whether the terminal's font has the Powerline symbols.
+    pub powerline: bool,
 }
 
 /// `<home>/.hawkshaw/config.toml`.
@@ -113,11 +115,12 @@ mod tests {
     }
 
     #[test]
-    fn full_config_parses_both_keys() {
-        let f = write_config("theme = \"noir\"\nview = \"inline\"\n");
+    fn full_config_parses_every_key() {
+        let f = write_config("theme = \"noir\"\nview = \"inline\"\npowerline = true\n");
         let cfg = load(Some(f.path())).unwrap();
         assert_eq!(cfg.theme, Theme::Noir);
         assert_eq!(cfg.view, ViewPref::Inline);
+        assert!(cfg.powerline);
     }
 
     #[test]

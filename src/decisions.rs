@@ -66,7 +66,7 @@ impl Class {
         }
     }
 
-    /// The one-character mark shown beside a line.
+    /// The letter on the bookmark beside a line.
     pub fn mark(self) -> char {
         match self {
             Class::Undo => 'U',
