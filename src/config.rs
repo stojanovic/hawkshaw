@@ -2,9 +2,9 @@
 //! locates it.
 //!
 //! The file lives at `~/.hawkshaw/config.toml` by default and may be pointed
-//! elsewhere with `--config <path>`. It selects the colour [`Theme`] and the
-//! view [`ViewPref`]; both keys are optional and fall back to the original
-//! defaults. Parsing and loading live in the library (not the coverage-excluded
+//! elsewhere with `--config <path>`. It selects the colour [`Theme`], the
+//! view [`ViewPref`], the bookmark shape, and where the decision log is; every key is optional and falls back
+//! to the original defaults. Parsing and loading live in the library (not the coverage-excluded
 //! binary) so they are unit-testable.
 
 use std::path::{Path, PathBuf};
@@ -12,19 +12,39 @@ use std::path::{Path, PathBuf};
 use anyhow::{bail, Context, Result};
 use serde::Deserialize;
 
+use crate::decisions::DEFAULT_PATH;
 use crate::model::ViewPref;
 use crate::theme::Theme;
 
 /// The deserialised config file. Missing keys take their type default
-/// (`theme = "default"`, `view = "auto"`); unknown keys are rejected so a
+/// (`theme = "default"`, `view = "auto"`, and so on); unknown keys are rejected so a
 /// typo such as `screen = …` fails loudly rather than being silently ignored.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Config {
     /// Active colour scheme.
     pub theme: Theme,
     /// View preference: `auto` (pick from terminal width), `split`, or `inline`.
     pub view: ViewPref,
+    /// Whether the terminal's font has the Powerline symbols.
+    pub powerline: bool,
+    /// Where the decision log is, relative to the repository root.
+    pub decisions: PathBuf,
+    /// Whether to mark decisions as reviewed in the log, and clear them out of it
+    /// at the next review.
+    pub clear_reviewed: bool,
+}
+
+impl Default for Config {
+    fn default() -> Config {
+        Config {
+            theme: Theme::default(),
+            view: ViewPref::default(),
+            powerline: false,
+            decisions: DEFAULT_PATH.into(),
+            clear_reviewed: false,
+        }
+    }
 }
 
 /// `<home>/.hawkshaw/config.toml`.
@@ -75,11 +95,22 @@ pub struct Args {
     pub config_path: Option<PathBuf>,
     pub help: bool,
     pub version: bool,
+    /// `decision-file …`: work on the decision log instead of reviewing.
+    pub decision_file: Option<DecisionFile>,
+}
+
+/// What `hawkshaw decision-file` can do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DecisionFile {
+    /// Check the log.
+    Lint,
+    /// Take the reviewed decisions out of it.
+    Clean,
 }
 
 /// Parse the program arguments (already excluding argv[0]). Accepts
-/// `--version`/`-V`, `--help`/`-h`, and `--config <path>` (or `--config=<path>`);
-/// any other argument is an error. Takes a concrete slice rather than a generic
+/// `--version`/`-V`, `--help`/`-h`, `--config <path>` (or `--config=<path>`), and
+/// the commands `decision-file lint` and `decision-file clean`; any other argument is an error. Takes a concrete slice rather than a generic
 /// iterator so it has a single monomorphisation.
 pub fn parse_args(args: &[String]) -> Result<Args> {
     let mut parsed = Args::default();
@@ -88,6 +119,11 @@ pub fn parse_args(args: &[String]) -> Result<Args> {
         match arg.as_str() {
             "--version" | "-V" => parsed.version = true,
             "--help" | "-h" => parsed.help = true,
+            "decision-file" => match it.next().map(String::as_str) {
+                Some("lint") => parsed.decision_file = Some(DecisionFile::Lint),
+                Some("clean") => parsed.decision_file = Some(DecisionFile::Clean),
+                _ => bail!("usage: hawkshaw decision-file lint | clean"),
+            },
             "--config" => {
                 let p = it.next().context("--config requires a path argument")?;
                 parsed.config_path = Some(PathBuf::from(p));
@@ -113,11 +149,15 @@ mod tests {
     }
 
     #[test]
-    fn full_config_parses_both_keys() {
-        let f = write_config("theme = \"noir\"\nview = \"inline\"\n");
+    fn full_config_parses_every_key() {
+        let f = write_config(
+            "theme = \"noir\"\nview = \"inline\"\npowerline = true\ndecisions = \"log.json\"\nclear_reviewed = true\n",
+        );
         let cfg = load(Some(f.path())).unwrap();
         assert_eq!(cfg.theme, Theme::Noir);
         assert_eq!(cfg.view, ViewPref::Inline);
+        assert!(cfg.powerline && cfg.clear_reviewed);
+        assert_eq!(cfg.decisions, Path::new("log.json"));
     }
 
     #[test]
@@ -217,6 +257,18 @@ mod tests {
         assert_eq!(a.config_path, Some(PathBuf::from("/tmp/a.toml")));
         let b = parse_args(&argv(&["--config=/tmp/b.toml"])).unwrap();
         assert_eq!(b.config_path, Some(PathBuf::from("/tmp/b.toml")));
+    }
+
+    #[test]
+    fn parse_args_reads_the_decision_file_commands() {
+        let args = parse_args(&argv(&["decision-file", "lint", "--config=a.toml"])).unwrap();
+        assert_eq!(args.decision_file, Some(DecisionFile::Lint));
+        let args = parse_args(&argv(&["decision-file", "clean"])).unwrap();
+        assert_eq!(args.decision_file, Some(DecisionFile::Clean));
+        let args = parse_args(&argv(&["decision-file", "lint", "--config=a.toml"])).unwrap();
+        assert_eq!(args.config_path, Some(PathBuf::from("a.toml")));
+        assert!(parse_args(&argv(&["decision-file"])).is_err());
+        assert!(parse_args(&argv(&["decision-file", "fix"])).is_err());
     }
 
     #[test]

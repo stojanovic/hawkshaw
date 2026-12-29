@@ -7,7 +7,9 @@
 
 use std::io;
 use std::io::IsTerminal;
+use std::path::Path;
 
+use anyhow::Context;
 use crossterm::event::{self, Event};
 use crossterm::execute;
 use crossterm::terminal::{
@@ -17,7 +19,10 @@ use ratatui::backend::CrosstermBackend;
 use ratatui::Terminal;
 
 use hawkshaw::app_loop::{completion_message, run, summary_line, EventSource};
-use hawkshaw::git::Repo;
+use hawkshaw::config::DecisionFile;
+use hawkshaw::decisions;
+use hawkshaw::git::{Repo, VerdictApply};
+use hawkshaw::lint::{lint, Outcome};
 use hawkshaw::model::App;
 use hawkshaw::terminal::{TerminalControl, TerminalGuard};
 
@@ -175,6 +180,11 @@ fn help() -> String {
 // continuation would swallow the leading indent of the first line.
 const COMMANDS: &str = "  hawkshaw                  review the current repository's working tree
   hawkshaw --config <path>  read config from <path>
+  hawkshaw decision-file lint
+                            check the decision log; exits with 2 if it is
+                            not valid
+  hawkshaw decision-file clean
+                            take the reviewed decisions out of the log
   hawkshaw --help           show this help
   hawkshaw --version        show the version
 ";
@@ -183,6 +193,10 @@ const CONFIGURATION: &str = "  ~/.hawkshaw/config.toml, or wherever --config poi
 
   theme = \"default\"         default | minimal | noir
   view  = \"auto\"            auto | split | inline
+  powerline = false         true if the font has the Powerline symbols
+  decisions = \".hawkshaw/decisions-log.json\"
+                            the decision log, from the repository root
+  clear_reviewed = false    true to clear reviewed decisions out of it
 ";
 
 /// Columns reserved for the bold group label at the left of the KEYS body.
@@ -205,12 +219,14 @@ const KEY_GROUPS: &[(&str, &[&str])] = &[
             "y / n      stage / skip the current hunk",
             "Y / N      stage / skip the rest of the file",
             "dd / DD    discard the hunk / the whole file (confirms)",
+            "1 / 2 / 3  in a conflict: keep ours / theirs / both",
             "u          undo the last verdict",
         ],
     ),
     (
         "act",
         &[
+            "w          why: the decisions behind the change, if logged",
             "t          cycle view: auto -> split -> inline",
             "c          copy the file path and hunk to the clipboard",
             "i / I      add the file / its folder to .gitignore",
@@ -225,6 +241,41 @@ const FOOTER: &str = "\
 The view follows the terminal width: split at 120 columns or wider,
 inline below that.
 ";
+
+/// Problems go to stderr with exit code 2: what hooks in Claude Code and Codex
+/// need to hand them to the agent.
+fn lint_decisions(repo: &Repo, path: &Path) -> anyhow::Result<()> {
+    let root = repo
+        .root()
+        .context("a bare repository has no decision log")?;
+    let outcome = lint(root, path);
+    let report = outcome.report(path);
+    if matches!(outcome, Outcome::Problems(_)) {
+        eprintln!("{report}");
+        std::process::exit(2);
+    }
+    println!("{report}");
+    Ok(())
+}
+
+/// Silent when there is nothing to do, since it is meant for a git hook.
+fn clean_decisions(repo: &Repo, path: &Path) -> anyhow::Result<()> {
+    let root = repo
+        .root()
+        .context("a bare repository has no decision log")?;
+    let log = repo.decisions(path);
+    if let Some(notice) = log.notice {
+        anyhow::bail!(notice);
+    }
+    let mut app = App::new(repo.snapshot()?);
+    app.set_decisions(log);
+    let cleared = app.clear_reviewed();
+    decisions::remove(root, path, &cleared)?;
+    if !cleared.is_empty() {
+        println!("reviewed decisions cleared: {}", cleared.len());
+    }
+    Ok(())
+}
 
 fn main() -> anyhow::Result<()> {
     let argv: Vec<String> = std::env::args().skip(1).collect();
@@ -244,13 +295,27 @@ fn main() -> anyhow::Result<()> {
     let config = hawkshaw::config::load(args.config_path.as_deref())?;
 
     let repo = Repo::open(".")?;
+    match args.decision_file {
+        Some(DecisionFile::Lint) => return lint_decisions(&repo, &config.decisions),
+        Some(DecisionFile::Clean) => return clean_decisions(&repo, &config.decisions),
+        None => {}
+    }
     let files = repo.snapshot()?;
-    if files.is_empty() {
+    let clean = files.is_empty();
+    let mut app = App::new(files);
+    app.apply_config(&config);
+    app.set_decisions(repo.decisions(&config.decisions));
+    let log = repo.root().filter(|_| config.clear_reviewed);
+    if let Some(root) = log {
+        let cleared = app.clear_reviewed();
+        if let Err(error) = decisions::remove(root, &config.decisions, &cleared) {
+            app.flash = Some(format!("could not clear reviewed decisions: {error}"));
+        }
+    }
+    if clean {
         println!("nothing to review - working tree clean");
         return Ok(());
     }
-    let mut app = App::new(files);
-    app.apply_config(&config);
 
     let mut guard = TerminalGuard::enter(CrosstermControl)?;
     let mut terminal = Terminal::new(CrosstermBackend::new(io::stdout()))?;
@@ -268,5 +333,14 @@ fn main() -> anyhow::Result<()> {
         "{}",
         completion_message(&app).unwrap_or_else(|| summary_line(&app))
     );
+    if let Some(root) = log {
+        let reviewed = app.reviewed_decisions();
+        decisions::mark_reviewed(root, &config.decisions, &reviewed)
+            .context("could not mark decisions as reviewed")?;
+        if !reviewed.is_empty() {
+            let count = reviewed.len();
+            println!("decisions reviewed: {count} (the next review clears them)");
+        }
+    }
     Ok(())
 }

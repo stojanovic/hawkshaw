@@ -39,6 +39,8 @@ pub fn row_lines(
 ) -> Vec<Line<'static>> {
     let row = fr.row;
     let (old_tint, new_tint) = cell::row_tints(row.kind, on_cursor_hunk, palette);
+    let old_tint = old_tint.in_comment(fr.in_comment.old);
+    let new_tint = new_tint.in_comment(fr.in_comment.new);
 
     let old_text = row.old_text.as_deref().unwrap_or("");
     let new_text = row.new_text.as_deref().unwrap_or("");
@@ -91,10 +93,14 @@ pub fn row_lines(
             bar_style = bar_style.bg(bg);
         }
 
-        let mut spans = vec![
-            Span::styled(cursor.to_string(), bar_style),
-            Span::styled(old_gutter, old_gutter_style),
-        ];
+        let margin = if first {
+            fr.margin
+        } else {
+            fr.margin.wrapped()
+        };
+        let mut spans = cell::margin_spans(margin, palette);
+        spans.push(Span::styled(cursor.to_string(), bar_style));
+        spans.push(Span::styled(old_gutter, old_gutter_style));
         spans.extend(
             old_cells
                 .get(i)
@@ -131,6 +137,9 @@ mod tests {
         let fr = FlatRow {
             hunk_idx: 0,
             row: &hunk.rows[0],
+            in_comment: Default::default(),
+            margin: Default::default(),
+            margin_above: Default::default(),
         };
         row_lines(
             &fr,
@@ -354,6 +363,9 @@ mod tests {
         let fr = FlatRow {
             hunk_idx: 0,
             row: &hunk.rows[0],
+            in_comment: Default::default(),
+            margin: Default::default(),
+            margin_above: Default::default(),
         };
         let lines = row_lines(
             &fr,

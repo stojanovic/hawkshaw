@@ -6,12 +6,15 @@
 //! fields to [`App`] (an undo stack in the undo step, a syntax cache in the
 //! highlighting step) but do not reshape these.
 
-use std::path::PathBuf;
+use std::ops::RangeInclusive;
+use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
 use crate::config::Config;
-use crate::theme::{Palette, Theme};
+use crate::decisions::{self, Class, Decision, Log, Place};
+use crate::git::Resolution;
+use crate::theme::{self, Palette, Theme};
 
 /// The git status of a file in scope for review. Already-staged files are out
 /// of scope and never represented here (see spec "Scope of files shown").
@@ -20,6 +23,8 @@ pub enum FileStatus {
     Modified,
     Untracked,
     Deleted,
+    /// Left unmerged by a merge, rebase, cherry-pick, or stash pop.
+    Conflicted,
 }
 
 /// The decision recorded against a single hunk.
@@ -29,6 +34,8 @@ pub enum Verdict {
     Staged,
     Skipped,
     Discarded,
+    /// A conflict that was settled.
+    Resolved,
 }
 
 impl Verdict {
@@ -201,6 +208,44 @@ pub struct FileEntry {
 pub struct FlatRow<'a> {
     pub hunk_idx: usize,
     pub row: &'a DiffRow,
+    pub in_comment: InComment,
+    /// What the margin beside this row shows.
+    pub margin: Margin,
+    /// The margin beside removed lines shown above this row. They are in no
+    /// range, but one that goes on below them is not to look broken.
+    pub margin_above: Margin,
+}
+
+/// The margin at the far left of the diff, where decisions are bookmarked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Margin {
+    /// No decision log, so no margin either: the diff gets the whole width.
+    #[default]
+    Absent,
+    /// Nothing was decided about this line.
+    Blank,
+    /// The most serious decision about this line starts here.
+    Bookmark(Class),
+    /// It started on a line above.
+    Run(Class),
+}
+
+impl Margin {
+    /// The margin beside the rest of a line too long for one row.
+    pub fn wrapped(self) -> Margin {
+        match self {
+            Margin::Bookmark(class) => Margin::Run(class),
+            other => other,
+        }
+    }
+}
+
+/// Whether each side of a row starts inside a block comment opened on an earlier
+/// line. Worked out by the renderer; `false` on both sides until then.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct InComment {
+    pub old: bool,
+    pub new: bool,
 }
 
 impl FileEntry {
@@ -212,13 +257,68 @@ impl FileEntry {
         }
     }
 
+    /// The first row of a hunk that shows any of `lines` of the working tree.
+    fn row_showing(&self, hunk: &Hunk, lines: &RangeInclusive<u32>) -> Option<usize> {
+        let within = |lineno: Option<u32>| lineno.is_some_and(|n| lines.contains(&n));
+        // In a conflict our side is in the working tree too, on the left.
+        let ours = self.status == FileStatus::Conflicted;
+        hunk.rows
+            .iter()
+            .position(|row| within(row.new_lineno) || ours && within(row.old_lineno))
+    }
+
+    /// The hunks that show any of `lines`, each with the first row that does.
+    pub fn locate(&self, lines: RangeInclusive<u32>) -> Vec<(usize, usize)> {
+        self.hunks
+            .iter()
+            .enumerate()
+            .filter_map(|(h, hunk)| Some(h).zip(self.row_showing(hunk, &lines)))
+            .collect()
+    }
+
+    /// The scroll-unit offset of a row's new side, in the given view's units.
+    pub fn row_scroll_offset(&self, view: ViewMode, hunk_idx: usize, row_idx: usize) -> usize {
+        let start = self.hunk_scroll_offset(view, hunk_idx);
+        let rows = &self.hunks[hunk_idx].rows;
+        if view == ViewMode::Split || rows[row_idx].kind == RowKind::Context {
+            let before = rows[..row_idx].iter();
+            return start
+                + match view {
+                    ViewMode::Split => row_idx,
+                    ViewMode::Inline => before.map(DiffRow::inline_subs).sum(),
+                };
+        }
+        // Inline shows a run of changes as every removal, then every addition.
+        let context = |row: &DiffRow| row.kind == RowKind::Context;
+        let run = rows[..row_idx]
+            .iter()
+            .rposition(context)
+            .map_or(0, |i| i + 1);
+        let removals = rows[run..]
+            .iter()
+            .take_while(|row| !context(row))
+            .filter(|row| row.old_text.is_some())
+            .count();
+        let additions = rows[run..row_idx]
+            .iter()
+            .filter(|row| row.new_text.is_some());
+        let above: usize = rows[..run].iter().map(DiffRow::inline_subs).sum();
+        start + above + removals + additions.count()
+    }
+
     /// All rows across all hunks, in order, each tagged with its hunk index.
     /// Returns references — no row data is copied (drives virtualization).
     pub fn flattened_rows(&self) -> Vec<FlatRow<'_>> {
         let mut out = Vec::new();
         for (hunk_idx, hunk) in self.hunks.iter().enumerate() {
             for row in &hunk.rows {
-                out.push(FlatRow { hunk_idx, row });
+                out.push(FlatRow {
+                    hunk_idx,
+                    row,
+                    in_comment: InComment::default(),
+                    margin: Margin::Absent,
+                    margin_above: Margin::Absent,
+                });
             }
         }
         out
@@ -282,6 +382,8 @@ pub enum Mode {
     Review,
     Confirm(PendingAction),
     Help,
+    /// The decisions panel is open.
+    Decisions,
 }
 
 /// How a diff is *laid out* on screen: `Split` is the side-by-side view (old
@@ -358,25 +460,39 @@ pub struct VerdictCounts {
     pub staged: usize,
     pub skipped: usize,
     pub discarded: usize,
+    pub resolved: usize,
 }
 
 /// How a recorded verdict is reversed by undo.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UndoEffect {
     /// A stage happened; reverse it in git (status-dependent) on undo.
     Unstage,
     /// A skip happened; only the verdict needs resetting, no git effect.
     ResetVerdictOnly,
+    /// A conflict was settled; bring it back.
+    Unresolve(Resolution),
 }
 
 /// One reversible verdict: enough to restore the hunk's prior verdict and undo
 /// its git effect (pseudocode §5).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UndoEntry {
     pub file_idx: usize,
     pub hunk_idx: usize,
     pub prev_verdict: Verdict,
     pub effect: UndoEffect,
+}
+
+/// Where the reader is in the decisions panel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct DecisionView {
+    /// Index into [`App::decisions`].
+    pub selected: usize,
+    /// Index into the selected decision's places.
+    pub place: usize,
+    /// Lines of the details scrolled off the top.
+    pub scroll: usize,
 }
 
 /// The whole application state. The syntax cache is added by a later step; the
@@ -413,6 +529,11 @@ pub struct App {
     pub pending_copy: Option<String>,
     /// A transient one-line confirmation shown in the footer until the next key.
     pub flash: Option<String>,
+    /// The decision log in review order, most serious class first.
+    pub decisions: Vec<Decision>,
+    /// Where the log is read from, relative to the repository root.
+    pub decisions_path: PathBuf,
+    pub decision_view: DecisionView,
 }
 
 impl App {
@@ -436,6 +557,9 @@ impl App {
             armed: None,
             pending_copy: None,
             flash: None,
+            decisions: Vec::new(),
+            decisions_path: decisions::DEFAULT_PATH.into(),
+            decision_view: DecisionView::default(),
         }
     }
 
@@ -445,6 +569,167 @@ impl App {
         self.view_pref = config.view;
         self.theme = config.theme;
         self.palette = config.theme.palette();
+        self.decisions_path.clone_from(&config.decisions);
+        if config.powerline {
+            self.palette.bookmark_tip = theme::POWERLINE_TIP;
+        }
+    }
+
+    /// Swap in a fresh snapshot, keeping the file position if it is still valid
+    /// and the user's theme and view. Verdicts and the undo stack refer to the
+    /// old snapshot, so they are dropped.
+    pub fn reload(&mut self, files: Vec<FileEntry>) {
+        let prev = std::mem::replace(self, App::new(files));
+        self.view = prev.view;
+        self.view_pref = prev.view_pref;
+        self.theme = prev.theme;
+        self.palette = prev.palette;
+        self.decisions_path = prev.decisions_path;
+        self.goto_file(prev.cur_file);
+    }
+
+    /// Take in a decision log, tying each place to the hunk that shows it. The
+    /// ties hold for the whole snapshot: staging moves no line, and a discard
+    /// leaves the rows on screen as they were.
+    pub fn set_decisions(&mut self, log: Log) {
+        self.decisions = log.decisions;
+        self.decision_view = DecisionView::default();
+        for place in self.decisions.iter_mut().flat_map(|d| &mut d.places) {
+            let file = self
+                .files
+                .iter()
+                .position(|f| f.path == Path::new(&place.file));
+            if let Some((file, lines)) = file.zip(place.range()) {
+                let hunks = self.files[file].locate(lines);
+                place.hunks = hunks.into_iter().map(|(hunk, _)| (file, hunk)).collect();
+            }
+        }
+        if log.notice.is_some() {
+            self.flash = log.notice;
+        }
+    }
+
+    /// The decisions about the focused hunk, most serious first.
+    pub fn decisions_here(&self) -> impl Iterator<Item = usize> + '_ {
+        let here = (self.cur_file, self.cur_hunk);
+        self.decisions
+            .iter()
+            .enumerate()
+            .filter(move |(_, d)| d.places.iter().any(|p| p.hunks.contains(&here)))
+            .map(|(i, _)| i)
+    }
+
+    /// The decisions this review dealt with: the code of each is staged, resolved
+    /// or discarded. Skipped code is still to be reviewed. Once nothing is left,
+    /// that goes for the decisions no hunk shows as well.
+    pub fn reviewed_decisions(&self) -> Vec<Decision> {
+        let settled = |hunk: &Hunk| !matches!(hunk.verdict, Verdict::Pending | Verdict::Skipped);
+        let all = self.files.iter().flat_map(|f| &f.hunks).all(settled);
+        let dealt_with = |d: &&Decision| {
+            let mut hunks = d.places.iter().flat_map(|p| &p.hunks).peekable();
+            all || hunks.peek().is_some() && hunks.all(|&(f, h)| settled(&self.files[f].hunks[h]))
+        };
+        self.decisions.iter().filter(dealt_with).cloned().collect()
+    }
+
+    /// Take out the decisions an earlier review dealt with, and return them. One
+    /// whose code is among the changes again stays.
+    pub fn clear_reviewed(&mut self) -> Vec<Decision> {
+        let files = &self.files;
+        let changed = |p: &Place| {
+            let mut rows = p.hunks.iter().flat_map(|&(f, h)| &files[f].hunks[h].rows);
+            rows.any(|r| r.kind != RowKind::Context && r.new_lineno.is_some_and(|n| p.covers(n)))
+        };
+        let (cleared, kept) = std::mem::take(&mut self.decisions)
+            .into_iter()
+            .partition(|d| d.reviewed && !d.places.iter().any(changed));
+        self.decisions = kept;
+        cleared
+    }
+
+    /// The margins of a hunk of the current file, for each row as
+    /// [`FlatRow::margin`] and [`FlatRow::margin_above`].
+    pub fn margins(&self, hunk: &Hunk) -> Vec<(Margin, Margin)> {
+        if self.decisions.is_empty() {
+            return vec![(Margin::Absent, Margin::Absent); hunk.rows.len()];
+        }
+        // In review order, so the most serious come first.
+        let places: Vec<(Class, &Place)> = self
+            .decisions
+            .iter()
+            .flat_map(|d| d.places.iter().map(|p| (d.class, p)))
+            .filter(|(_, p)| p.hunks.iter().any(|(file, _)| *file == self.cur_file))
+            .collect();
+        let beside = |line: u32| {
+            let mut covering = places.iter().filter(|(_, p)| p.covers(line)).peekable();
+            let Some((top, _)) = covering.peek().copied() else {
+                return Margin::Blank;
+            };
+            // Of several in one class, one that starts here is worth its arrow.
+            if covering.any(|(class, p)| class == top && p.found == Some(line)) {
+                Margin::Bookmark(*top)
+            } else {
+                Margin::Run(*top)
+            }
+        };
+        let between = |line: u32| {
+            let on = |p: &Place| p.covers(line) && p.covers(line + 1);
+            let top = places.iter().find(|(_, p)| on(p));
+            top.map_or(Margin::Blank, |(class, _)| Margin::Run(*class))
+        };
+        let mut last = hunk.new_start.saturating_sub(1);
+        hunk.rows
+            .iter()
+            .map(|row| {
+                let above = between(last);
+                last = row.new_lineno.unwrap_or(last);
+                (row.new_lineno.map_or(above, beside), above)
+            })
+            .collect()
+    }
+
+    /// Open the decisions panel, on a decision about the focused hunk if there is
+    /// one and otherwise where the reader left off.
+    pub fn open_decisions(&mut self) {
+        let selected = self.decision_view.selected;
+        let here: Vec<usize> = self.decisions_here().collect();
+        if let Some(first) = here.first().filter(|_| !here.contains(&selected)) {
+            self.select_decision(*first);
+        }
+        self.mode = Mode::Decisions;
+    }
+
+    /// Select a decision in the panel, clamped to the last one.
+    pub fn select_decision(&mut self, index: usize) {
+        self.decision_view = DecisionView {
+            selected: index.min(self.decisions.len().saturating_sub(1)),
+            ..DecisionView::default()
+        };
+    }
+
+    /// Move the cursor to the selected place and close the panel. `false`, and
+    /// nothing moves, when no hunk shows that place.
+    pub fn goto_selected_place(&mut self) -> bool {
+        let view = self.decision_view;
+        let target = self
+            .decisions
+            .get(view.selected)
+            .and_then(|d| d.places.get(view.place))
+            .and_then(|p| {
+                let (file, _) = *p.hunks.first()?;
+                let (hunk, row) = *self.files[file].locate(p.range()?).first()?;
+                Some((file, hunk, row))
+            });
+        let Some((file, hunk, row)) = target else {
+            return false;
+        };
+        self.goto_file(file);
+        self.goto_hunk(hunk);
+        // A few lines of what leads up to it, but not of the hunk before.
+        let target = self.files[file].row_scroll_offset(self.view, hunk, row);
+        self.scroll = self.scroll.max(target.saturating_sub(3));
+        self.mode = Mode::Review;
+        true
     }
 
     /// Resolve the effective `view` from the preference and current body
@@ -558,6 +843,7 @@ impl App {
                     Verdict::Staged => c.staged += 1,
                     Verdict::Skipped => c.skipped += 1,
                     Verdict::Discarded => c.discarded += 1,
+                    Verdict::Resolved => c.resolved += 1,
                 }
             }
         }
@@ -570,7 +856,7 @@ impl App {
     /// "reviewed", so it does not finish on its own).
     pub fn all_reviewed(&self) -> bool {
         let c = self.verdict_counts();
-        let total = c.pending + c.staged + c.skipped + c.discarded;
+        let total = c.pending + c.staged + c.skipped + c.discarded + c.resolved;
         total > 0 && c.pending == 0
     }
 }
@@ -870,7 +1156,8 @@ mod tests {
                 pending: 1,
                 staged: 1,
                 skipped: 1,
-                discarded: 1
+                discarded: 1,
+                resolved: 0
             }
         );
     }
@@ -952,10 +1239,25 @@ mod tests {
         app.apply_config(&Config {
             theme: Theme::Noir,
             view: ViewPref::Inline,
+            decisions: "docs/log.json".into(),
+            ..Config::default()
         });
         assert_eq!(app.view_pref, ViewPref::Inline);
         assert_eq!(app.theme, Theme::Noir);
         assert_eq!(app.palette, Palette::noir());
+        assert_eq!(app.decisions_path, Path::new("docs/log.json"));
+        // It outlives a refresh.
+        app.reload(vec![sample_file()]);
+        assert_eq!(app.decisions_path, Path::new("docs/log.json"));
+
+        // A Powerline font changes the bookmark and nothing else.
+        app.apply_config(&Config {
+            powerline: true,
+            ..Config::default()
+        });
+        assert_eq!(app.palette.bookmark_tip, theme::POWERLINE_TIP);
+        app.palette.bookmark_tip = theme::TIP;
+        assert_eq!(app.palette, Palette::default());
 
         // An all-defaults config restores the default pref, theme, and palette.
         app.apply_config(&Config::default());
@@ -1021,5 +1323,106 @@ mod tests {
         fn flattened_first_flatrow(&self) -> Option<FlatRow<'_>> {
             self.current_file()?.flattened_rows().into_iter().next()
         }
+    }
+
+    #[test]
+    fn row_scroll_offset_follows_the_order_of_each_view() {
+        let rows = vec![
+            DiffRow::context(1, 1, "c"),
+            DiffRow::modified(2, 2, "a", "b", vec![], vec![]),
+            DiffRow::removed(3, "r"),
+            DiffRow::added(3, "n"),
+            DiffRow::context(4, 4, "c"),
+        ];
+        let one = Hunk::new(1, 1, vec![DiffRow::context(1, 1, "c")], "");
+        let file = FileEntry::new(
+            "f",
+            FileStatus::Modified,
+            vec![one, Hunk::new(1, 1, rows, "")],
+        );
+        let offsets = |view| [0, 1, 3, 4].map(|row| file.row_scroll_offset(view, 1, row));
+        assert_eq!(offsets(ViewMode::Split), [1, 2, 4, 5]);
+        // Inline: c, -a, -r, +b, +n, c, after the first hunk's one line.
+        assert_eq!(offsets(ViewMode::Inline), [1, 4, 5, 6]);
+    }
+
+    #[test]
+    fn our_side_of_a_conflict_is_located_by_its_line() {
+        let rows = vec![DiffRow::removed(5, "ours"), DiffRow::added(7, "theirs")];
+        let mut file = FileEntry::new("f", FileStatus::Conflicted, vec![Hunk::new(4, 4, rows, "")]);
+        assert_eq!(file.locate(5..=5), [(0, 0)]);
+        assert_eq!(file.locate(6..=9), [(0, 1)]);
+        // Elsewhere the old side is not in the working tree at all.
+        file.status = FileStatus::Modified;
+        assert!(file.locate(5..=5).is_empty());
+    }
+
+    #[test]
+    fn margins_show_ranges_and_the_most_serious_class() {
+        use crate::decisions::Id;
+        let rows = vec![
+            DiffRow::context(1, 1, "a"),
+            DiffRow::added(2, "b"),
+            DiffRow::removed(2, "gone"),
+            DiffRow::added(3, "c"),
+            DiffRow::added(4, "d"),
+            DiffRow::added(5, "e"),
+            DiffRow::removed(3, "gone"),
+            DiffRow::added(6, "f"),
+        ];
+        let hunk = Hunk::new(1, 1, rows, "");
+        let mut app = App::new(vec![FileEntry::new(
+            "f",
+            FileStatus::Modified,
+            vec![hunk.clone()],
+        )]);
+        assert_eq!(app.margins(&hunk)[0], (Margin::Absent, Margin::Absent));
+
+        let decision = |class, places: &[(u32, u32)]| Decision {
+            id: Id::Number(1),
+            title: String::new(),
+            class,
+            problem: String::new(),
+            reasoning: String::new(),
+            reviewed: false,
+            places: places
+                .iter()
+                .map(|&(line, lines)| Place {
+                    file: "f".to_string(),
+                    line,
+                    text: String::new(),
+                    lines,
+                    found: Some(line),
+                    hunks: Vec::new(),
+                })
+                .collect(),
+        };
+        app.set_decisions(Log {
+            decisions: vec![
+                decision(Class::Answer, &[(4, 1)]),
+                decision(Class::Repair, &[(2, 4)]),
+                decision(Class::Repair, &[(3, 1)]),
+                decision(Class::Undo, &[(5, 1)]),
+            ],
+            notice: None,
+        });
+        let (repair, answer) = (Class::Repair, Class::Answer);
+        let margins: Vec<Margin> = app.margins(&hunk).iter().map(|m| m.0).collect();
+        let expected = [
+            Margin::Blank,
+            Margin::Bookmark(repair),
+            // A removed line inside the range does not break it.
+            Margin::Run(repair),
+            // Another of the same class starts here.
+            Margin::Bookmark(repair),
+            // A more serious one interrupts.
+            Margin::Bookmark(answer),
+            // The undo that starts here ranks below the repair still going on.
+            Margin::Run(repair),
+            // Past the end of the range.
+            Margin::Blank,
+            Margin::Blank,
+        ];
+        assert_eq!(margins, expected);
     }
 }

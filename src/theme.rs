@@ -55,6 +55,10 @@ pub struct Palette {
     pub gutter: Color,
     pub context: Color,
     pub comment: Color,
+    /// Comments on the focused hunk's line band; unused under `flat`.
+    pub comment_on_band: Color,
+    /// Comments on the intra-line emphasis patch; unused under `flat`.
+    pub comment_on_emphasis: Color,
     /// Non-focused changed-line text; read only under `flat` (see [`ADDED`]).
     pub added: Color,
     /// Non-focused changed-line text; read only under `flat` (see [`REMOVED`]).
@@ -73,6 +77,13 @@ pub struct Palette {
     pub overlay_bg: Color,
     pub help_fg: Color,
     pub confirm_fg: Color,
+    /// Decision classes, from the one that matters most to the least.
+    pub answer: Accent,
+    pub migrate: Accent,
+    pub repair: Accent,
+    pub undo: Accent,
+    /// The point of a bookmark, drawn in the colour of its class.
+    pub bookmark_tip: char,
 }
 
 impl Default for Palette {
@@ -85,6 +96,8 @@ impl Default for Palette {
             gutter: GUTTER,
             context: CONTEXT,
             comment: COMMENT,
+            comment_on_band: COMMENT_ON_BAND,
+            comment_on_emphasis: COMMENT_ON_EMPHASIS,
             added: ADDED,
             removed: REMOVED,
             added_bg: ADDED_BG,
@@ -101,6 +114,11 @@ impl Default for Palette {
             overlay_bg: OVERLAY_BG,
             help_fg: HELP_FG,
             confirm_fg: CONFIRM_FG,
+            answer: ANSWER,
+            migrate: MIGRATE,
+            repair: REPAIR,
+            undo: UNDO,
+            bookmark_tip: TIP,
         }
     }
 }
@@ -120,6 +138,9 @@ impl Palette {
             gutter: Color::Rgb(150, 150, 150),
             context: Color::Rgb(235, 235, 235),
             comment: Color::Rgb(150, 150, 150),
+            // Unused under `flat`.
+            comment_on_band: Color::Rgb(150, 150, 150),
+            comment_on_emphasis: Color::Rgb(150, 150, 150),
             // Non-focused (dim) changed-line text.
             added: Color::Rgb(0, 150, 0),
             removed: Color::Rgb(190, 90, 90),
@@ -139,6 +160,11 @@ impl Palette {
             overlay_bg: Color::Black,
             help_fg: Color::Rgb(230, 230, 230),
             confirm_fg: Color::Rgb(255, 255, 0),
+            answer: ANSWER,
+            migrate: MIGRATE,
+            repair: REPAIR,
+            undo: UNDO,
+            bookmark_tip: TIP,
         }
     }
 
@@ -152,6 +178,8 @@ impl Palette {
             gutter: Color::Rgb(110, 110, 110),
             context: Color::Rgb(200, 200, 200),
             comment: Color::Rgb(120, 120, 120),
+            comment_on_band: Color::Rgb(180, 180, 180),
+            comment_on_emphasis: Color::Rgb(245, 245, 245),
             // Unused off the `flat` path; kept greyscale and ordered by
             // brightness so the slot stays consistent with the rest of the ramp.
             added: Color::Rgb(245, 245, 245),
@@ -170,6 +198,12 @@ impl Palette {
             overlay_bg: Color::Black,
             help_fg: Color::Rgb(200, 200, 200),
             confirm_fg: Color::Rgb(245, 245, 245),
+            // Without hues, brightness ranks the classes, in even steps.
+            answer: accent(255, 255, 255, BLACK),
+            migrate: accent(195, 195, 195, BLACK),
+            repair: accent(135, 135, 135, BLACK),
+            undo: accent(75, 75, 75, WHITE),
+            bookmark_tip: TIP,
         }
     }
 }
@@ -185,6 +219,12 @@ pub const CONTEXT: Color = Color::Rgb(255, 255, 255);
 /// emits, so tagging comments with it can never collide with real syntax colours
 /// (it is recoloured to the palette's `comment` slot at render time).
 pub const COMMENT: Color = Color::Indexed(240);
+/// Comments on the focused hunk's band. Lighter than [`COMMENT`], which is too
+/// close to the dark green and red to read, yet still dimmer than code.
+pub const COMMENT_ON_BAND: Color = Color::Rgb(150, 150, 150);
+/// Comments on the intra-line change patch, whose lighter green and red need a
+/// lighter text again.
+pub const COMMENT_ON_EMPHASIS: Color = Color::Rgb(205, 205, 205);
 /// Changed-line text for a *non-focused* hunk under a `flat` palette — the
 /// dimmer shade the focused hunk's `*_emphasis` brightens against. Read only on
 /// the `flat` path: the banded themes (`default`, `noir`) leave the cell
@@ -231,6 +271,36 @@ pub const HEADER_BG: Color = Color::Rgb(0, 255, 255);
 pub const OVERLAY_BG: Color = Color::Black;
 pub const HELP_FG: Color = Color::Rgb(230, 230, 230);
 pub const CONFIRM_FG: Color = Color::Rgb(255, 255, 0);
+
+/// The point of a bookmark. Any font has the first; the second fills its cell, so
+/// that the bookmark is one solid arrow, but needs a font (or a terminal) with the
+/// Powerline symbols, and shows as an empty box without.
+pub const TIP: char = '▶';
+pub const POWERLINE_TIP: char = '\u{e0b0}';
+
+/// The colour of a decision class, and that of the text on it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Accent {
+    pub bg: Color,
+    pub fg: Color,
+}
+
+const fn accent(r: u8, g: u8, b: u8, fg: Color) -> Accent {
+    Accent {
+        bg: Color::Rgb(r, g, b),
+        fg,
+    }
+}
+
+const BLACK: Color = Color::Rgb(0, 0, 0);
+const WHITE: Color = Color::Rgb(255, 255, 255);
+
+/// Decision classes: one magenta, brightest for the class that matters most, and
+/// grey for the one that hardly does.
+pub const ANSWER: Accent = accent(255, 110, 220, BLACK);
+pub const MIGRATE: Accent = accent(205, 70, 170, BLACK);
+pub const REPAIR: Accent = accent(125, 40, 105, WHITE);
+pub const UNDO: Accent = accent(90, 90, 90, WHITE);
 
 #[cfg(test)]
 mod tests {
@@ -305,5 +375,54 @@ mod tests {
     #[test]
     fn theme_default_is_the_default_variant() {
         assert_eq!(Theme::default(), Theme::Default);
+    }
+
+    /// WCAG contrast ratio between two RGB colours.
+    fn contrast(a: Color, b: Color) -> f64 {
+        let luminance = |c: Color| {
+            // Displays as "#RRGGBB"; anything but an RGB colour fails to parse.
+            let hex = u32::from_str_radix(&c.to_string()[1..], 16).expect("an RGB colour");
+            let [_, r, g, b] = hex.to_be_bytes();
+            let [r, g, b] = [r, g, b].map(|v| {
+                let v = f64::from(v) / 255.0;
+                if v <= 0.04045 {
+                    v / 12.92
+                } else {
+                    ((v + 0.055) / 1.055).powf(2.4)
+                }
+            });
+            0.2126 * r + 0.7152 * g + 0.0722 * b
+        };
+        let (a, b) = (luminance(a), luminance(b));
+        (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    }
+
+    #[test]
+    fn comments_are_readable_on_every_diff_background() {
+        // 4.5 is the WCAG AA threshold for body text.
+        for p in [Palette::default(), Palette::noir()] {
+            for (fg, bg) in [
+                (p.comment_on_band, p.added_bg),
+                (p.comment_on_band, p.removed_bg),
+                (p.comment_on_emphasis, p.added_emphasis),
+                (p.comment_on_emphasis, p.removed_emphasis),
+            ] {
+                let ratio = contrast(fg, bg);
+                assert!(ratio >= 4.5, "{fg:?} on {bg:?} is only {ratio:.2}");
+            }
+        }
+    }
+
+    #[test]
+    fn decision_labels_are_readable_in_every_theme() {
+        for theme in [Theme::Default, Theme::Minimal, Theme::Noir] {
+            let p = theme.palette();
+            for accent in [p.answer, p.migrate, p.repair, p.undo] {
+                assert!(
+                    contrast(accent.fg, accent.bg) >= 4.5,
+                    "{theme:?} {accent:?}"
+                );
+            }
+        }
     }
 }

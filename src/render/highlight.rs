@@ -1,14 +1,16 @@
 //! Syntax highlighting via `syntect` (pseudocode §4).
 //!
-//! Highlighting is done **per line, statelessly**: each visible line is parsed
-//! on its own. This keeps highlighting compatible with virtualization (we never
-//! parse from the top of a 10k-line file) at the cost of not tracking
-//! multi-line constructs such as block comments — an accepted v1 trade-off.
+//! Highlighting is done **per line**: each visible line is parsed on its own.
+//! This keeps highlighting compatible with virtualization (we never parse from
+//! the top of a 10k-line file). The one multi-line construct followed across
+//! lines is the `/* … */` block comment: [`super::comments`] works out which
+//! lines start inside one, and [`Highlighter::char_colors`] is told so. Others,
+//! such as template literals, are not tracked.
 
 use ratatui::style::Color;
 use syntect::easy::HighlightLines;
 use syntect::highlighting::{Highlighter as ThemeHighlighter, Theme, ThemeSet};
-use syntect::parsing::{Scope, SyntaxSet};
+use syntect::parsing::{ParseState, Scope, ScopeStack, SyntaxReference, SyntaxSet};
 
 use crate::theme;
 
@@ -71,9 +73,19 @@ impl Highlighter {
     /// extension. An unknown extension (or a line that fails to highlight)
     /// yields no colours, so the caller falls back to a default. Comment text is
     /// dimmed to [`theme::COMMENT`] so it recedes behind the code it annotates.
-    pub fn char_colors(&self, ext: &str, line: &str) -> Vec<Option<Color>> {
+    ///
+    /// `in_comment` says the line starts inside a block comment, in which case
+    /// everything up to and including the closing `*/` is comment text.
+    pub fn char_colors(&self, ext: &str, line: &str, in_comment: bool) -> Vec<Option<Color>> {
+        if in_comment {
+            let end = line.find("*/").map_or(line.len(), |i| i + 2);
+            let (comment, code) = line.split_at(end);
+            let mut colors = vec![Some(theme::COMMENT); comment.chars().count()];
+            colors.extend(self.char_colors(ext, code, false));
+            return colors;
+        }
         let char_count = line.chars().count();
-        let Some(syntax) = self.syntaxes.find_syntax_by_extension(alias_extension(ext)) else {
+        let Some(syntax) = self.syntax(ext) else {
             return vec![None; char_count];
         };
         let mut highlighter = HighlightLines::new(syntax, &self.theme);
@@ -95,6 +107,44 @@ impl Highlighter {
         }
         colors
     }
+
+    /// Whether this file type writes block comments as `/* … */`.
+    pub fn has_block_comments(&self, ext: &str) -> bool {
+        self.ends_in_block_comment(ext, "/*")
+    }
+
+    /// Whether `line`, parsed on its own, leaves a block comment open.
+    pub fn ends_in_block_comment(&self, ext: &str, line: &str) -> bool {
+        self.ends_in(ext, line, "comment.block")
+    }
+
+    /// Whether the last character of `line`, parsed on its own, belongs to a
+    /// string or a regular expression literal.
+    pub fn ends_in_string(&self, ext: &str, line: &str) -> bool {
+        self.ends_in(ext, line, "string")
+    }
+
+    /// Whether the last character of `line` carries a scope under `prefix`.
+    fn ends_in(&self, ext: &str, line: &str, prefix: &str) -> bool {
+        let Some(syntax) = self.syntax(ext) else {
+            return false;
+        };
+        let prefix = Scope::new(prefix).expect("a valid scope");
+        let ops = ParseState::new(syntax)
+            .parse_line(line, &self.syntaxes)
+            .unwrap_or_default();
+        let mut stack = ScopeStack::new();
+        // Ops at the very end of the line pop what the last character was in.
+        for (_, op) in ops.iter().filter(|(at, _)| *at < line.len()) {
+            // An op that does not apply leaves the stack as it was.
+            let _ = stack.apply(op);
+        }
+        stack.scopes.iter().any(|s| prefix.is_prefix_of(*s))
+    }
+
+    fn syntax(&self, ext: &str) -> Option<&SyntaxReference> {
+        self.syntaxes.find_syntax_by_extension(alias_extension(ext))
+    }
 }
 
 impl Default for Highlighter {
@@ -110,7 +160,7 @@ mod tests {
     #[test]
     fn known_extension_colours_each_character() {
         let h = Highlighter::new();
-        let colors = h.char_colors("rs", "let x = 1;");
+        let colors = h.char_colors("rs", "let x = 1;", false);
         assert_eq!(colors.len(), "let x = 1;".chars().count());
         // At least some characters got a concrete colour.
         assert!(colors.iter().any(|c| c.is_some()));
@@ -121,7 +171,7 @@ mod tests {
     #[test]
     fn comments_are_dimmed_to_the_comment_colour() {
         let h = Highlighter::new();
-        let colors = h.char_colors("rs", "// a comment");
+        let colors = h.char_colors("rs", "// a comment", false);
         // The comment text is recoloured to the dim comment colour.
         assert!(colors.iter().all(|c| *c == Some(theme::COMMENT)));
     }
@@ -147,7 +197,7 @@ mod tests {
             ("jsonc", "{ \"a\": 1 } // note"),
             ("json5", "{ a: 1 }"),
         ] {
-            let colors = h.char_colors(ext, line);
+            let colors = h.char_colors(ext, line, false);
             assert_eq!(colors.len(), line.chars().count(), "{ext} length");
             assert!(
                 colors.iter().any(|c| c.is_some()),
@@ -159,7 +209,7 @@ mod tests {
     #[test]
     fn noir_leaves_code_uncoloured() {
         let h = Highlighter::for_theme(crate::theme::Theme::Noir);
-        let colors = h.char_colors("rs", "let x = 1;");
+        let colors = h.char_colors("rs", "let x = 1;", false);
         assert_eq!(colors.len(), "let x = 1;".chars().count());
         // Monochrome: every non-comment character falls back to the renderer's
         // own greyscale palette, so no concrete colours are emitted.
@@ -169,7 +219,7 @@ mod tests {
     #[test]
     fn noir_still_dims_comments() {
         let h = Highlighter::for_theme(crate::theme::Theme::Noir);
-        let colors = h.char_colors("rs", "// a comment");
+        let colors = h.char_colors("rs", "// a comment", false);
         // Comments stay dimmed to the comment colour even under noir.
         assert!(colors.iter().all(|c| *c == Some(theme::COMMENT)));
     }
@@ -178,14 +228,14 @@ mod tests {
     fn non_noir_themes_keep_syntax_colours() {
         // Only noir suppresses syntax colours; minimal (like default) keeps them.
         let h = Highlighter::for_theme(crate::theme::Theme::Minimal);
-        let colors = h.char_colors("rs", "let x = 1;");
+        let colors = h.char_colors("rs", "let x = 1;", false);
         assert!(colors.iter().any(|c| c.is_some()));
     }
 
     #[test]
     fn unknown_extension_yields_no_colours() {
         let h = Highlighter::default();
-        let colors = h.char_colors("", "anything goes");
+        let colors = h.char_colors("", "anything goes", false);
         assert_eq!(colors.len(), "anything goes".chars().count());
         assert!(colors.iter().all(|c| c.is_none()));
     }
@@ -193,6 +243,23 @@ mod tests {
     #[test]
     fn empty_line_yields_empty_colours() {
         let h = Highlighter::new();
-        assert!(h.char_colors("rs", "").is_empty());
+        assert!(h.char_colors("rs", "", false).is_empty());
+    }
+
+    #[test]
+    fn a_line_inside_a_comment_is_dimmed_up_to_the_close() {
+        let h = Highlighter::new();
+        // Words that would otherwise be coloured as code, and an apostrophe that
+        // would otherwise open a string.
+        let colors = h.char_colors("ts", " * import the vendor's class", true);
+        assert!(colors.iter().all(|c| *c == Some(theme::COMMENT)));
+
+        // Code after the close is coloured as usual. "é" checks that colours are
+        // counted in characters, not bytes.
+        let line = "é */ const x = 1;";
+        let colors = h.char_colors("ts", line, true);
+        assert_eq!(colors.len(), line.chars().count());
+        assert!(colors[..4].iter().all(|c| *c == Some(theme::COMMENT)));
+        assert!(colors[4..].iter().all(|c| *c != Some(theme::COMMENT)));
     }
 }

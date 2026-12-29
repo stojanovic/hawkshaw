@@ -7,10 +7,14 @@
 
 use std::path::Path;
 
-use anyhow::{Context, Result};
+use anyhow::{bail, Context, Result};
 use git2::{ApplyLocation, Diff, Repository};
 
 use crate::model::{FileEntry, FileStatus, Hunk};
+
+/// Conflicts have no single right side to stage or go back to, so they only go
+/// through [`super::conflict`].
+const CONFLICTED: &str = "a conflicted file must be resolved, not staged or discarded";
 
 /// Stage `hunk` of `file` into the index.
 pub fn stage_hunk(repo: &Repository, file: &FileEntry, hunk: &Hunk) -> Result<()> {
@@ -28,6 +32,7 @@ pub fn stage_hunk(repo: &Repository, file: &FileEntry, hunk: &Hunk) -> Result<()
             let patch = forward_patch(path, &hunk.raw_patch);
             apply(repo, &patch, ApplyLocation::Index)
         }
+        FileStatus::Conflicted => bail!(CONFLICTED),
     }
 }
 
@@ -48,6 +53,7 @@ pub fn discard_hunk(repo: &Repository, file: &FileEntry, hunk: &Hunk) -> Result<
             let patch = reverse_patch(path, &hunk.raw_patch);
             apply(repo, &patch, ApplyLocation::WorkDir)
         }
+        FileStatus::Conflicted => bail!(CONFLICTED),
     }
 }
 
@@ -57,6 +63,7 @@ pub fn discard_file(repo: &Repository, file: &FileEntry) -> Result<()> {
     match file.status {
         FileStatus::Untracked => delete_file(repo, path),
         FileStatus::Modified | FileStatus::Deleted => restore_from_head(repo, path),
+        FileStatus::Conflicted => bail!(CONFLICTED),
     }
 }
 
@@ -77,6 +84,7 @@ pub fn unstage_hunk(repo: &Repository, file: &FileEntry, hunk: &Hunk) -> Result<
             let patch = reverse_patch(path, &hunk.raw_patch);
             apply(repo, &patch, ApplyLocation::Index)
         }
+        FileStatus::Conflicted => bail!(CONFLICTED),
     }
 }
 
@@ -86,7 +94,7 @@ fn reset_index_to_head(repo: &Repository, path: &str) -> Result<()> {
     Ok(())
 }
 
-fn path_str(path: &Path) -> Result<&str> {
+pub(super) fn path_str(path: &Path) -> Result<&str> {
     path.to_str().context("path is not valid UTF-8")
 }
 
@@ -153,11 +161,13 @@ fn remove_path(repo: &Repository, path: &str) -> Result<()> {
 }
 
 fn delete_file(repo: &Repository, path: &str) -> Result<()> {
-    let workdir = repo
-        .workdir()
-        .context("repository has no working directory")?;
-    std::fs::remove_file(workdir.join(path))?;
+    std::fs::remove_file(workdir(repo)?.join(path))?;
     Ok(())
+}
+
+pub(super) fn workdir(repo: &Repository) -> Result<&Path> {
+    repo.workdir()
+        .context("repository has no working directory")
 }
 
 fn restore_from_head(repo: &Repository, path: &str) -> Result<()> {

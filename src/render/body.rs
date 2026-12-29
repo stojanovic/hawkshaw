@@ -10,9 +10,9 @@ use ratatui::text::Line;
 use ratatui::widgets::Paragraph;
 use ratatui::Frame;
 
-use super::cell::MIN_GUTTER;
+use super::cell::{MARGIN_WIDTH, MIN_GUTTER};
 use super::highlight::Highlighter;
-use super::{inline, side};
+use super::{comments, inline, side};
 use crate::model::{App, DiffRow, FileEntry, FlatRow, RowKind, ViewMode};
 
 /// Draw the body region: the visible window of the current file's rows, laid
@@ -25,7 +25,8 @@ pub fn draw_body(frame: &mut Frame, area: Rect, app: &App, highlighter: &Highlig
 /// Build styled lines for just enough rows to fill a `height`-row viewport,
 /// starting at the clamped scroll position. Rows are walked lazily hunk by hunk —
 /// no full per-file row list is materialized, so cost is O(viewport + hunks
-/// skipped + the size of any change run on screen), not O(file rows).
+/// skipped + the size of any change run on screen), not O(file rows). Only the
+/// block-comment scan looks at every row, and only of the hunks on screen.
 ///
 /// Scroll is measured in the active view's units (visual rows for split, inline
 /// sub-lines for inline — a modified row is two), so the inline view's regrouped
@@ -52,11 +53,7 @@ fn visible_lines(
         .or_else(|| file.path.file_name().and_then(|n| n.to_str()))
         .unwrap_or("");
     let gutter_w = gutter_width(file);
-    // Split shares the width between two columns; inline gives it all to one.
-    let col_width = match app.view {
-        ViewMode::Split => side::column_width(width, gutter_w),
-        ViewMode::Inline => inline::text_width(width, gutter_w),
-    };
+    let col_width = col_width_for(app, file, width);
     let scroll = app.scroll.min(max_scroll(app, width, height));
 
     let mut lines = Vec::new();
@@ -73,17 +70,34 @@ fn visible_lines(
             unit += hunk_units;
             continue;
         }
+        if lines.len() >= height {
+            break;
+        }
         let on_cursor = hunk_idx == app.cur_hunk;
+        // A comment may open far above the window, so the hunk is tracked from
+        // its first row: cheap substring searches, not a syntax parse.
+        let rows: Vec<FlatRow<'_>> = hunk
+            .rows
+            .iter()
+            .zip(comments::track(highlighter, ext, hunk))
+            .zip(app.margins(hunk))
+            .map(|((row, in_comment), (margin, margin_above))| FlatRow {
+                hunk_idx,
+                row,
+                in_comment,
+                margin,
+                margin_above,
+            })
+            .collect();
         match app.view {
             ViewMode::Split => {
-                for row in &hunk.rows {
+                for fr in &rows {
                     if unit >= scroll {
                         if lines.len() >= height {
                             break 'outer;
                         }
-                        let fr = FlatRow { hunk_idx, row };
                         lines.extend(side::row_lines(
-                            &fr,
+                            fr,
                             col_width,
                             on_cursor,
                             highlighter,
@@ -100,16 +114,15 @@ fn visible_lines(
             // lazy across the long context blocks of a big file.
             ViewMode::Inline => {
                 let mut i = 0;
-                while i < hunk.rows.len() {
-                    let row = &hunk.rows[i];
-                    if row.kind == RowKind::Context {
+                while i < rows.len() {
+                    let fr = &rows[i];
+                    if fr.row.kind == RowKind::Context {
                         if unit >= scroll {
                             if lines.len() >= height {
                                 break 'outer;
                             }
-                            let fr = FlatRow { hunk_idx, row };
                             lines.extend(inline::row_lines(
-                                &fr,
+                                fr,
                                 col_width,
                                 on_cursor,
                                 highlighter,
@@ -122,11 +135,11 @@ fn visible_lines(
                         i += 1;
                     } else {
                         let mut j = i;
-                        while j < hunk.rows.len() && hunk.rows[j].kind != RowKind::Context {
+                        while j < rows.len() && rows[j].row.kind != RowKind::Context {
                             j += 1;
                         }
-                        let run = &hunk.rows[i..j];
-                        let run_units: usize = run.iter().map(DiffRow::inline_subs).sum();
+                        let run = &rows[i..j];
+                        let run_units: usize = run.iter().map(|fr| fr.row.inline_subs()).sum();
                         if unit + run_units > scroll {
                             if lines.len() >= height {
                                 break 'outer;
@@ -230,10 +243,17 @@ fn unit_heights(file: &FileEntry, view: ViewMode, col_width: usize) -> Vec<usize
     heights
 }
 
-/// The text-column width for the active view at terminal width `width`.
-fn col_width_for(file: &FileEntry, view: ViewMode, width: usize) -> usize {
+/// The text-column width for the active view at terminal width `width`. Split
+/// shares the width between two columns; inline gives it all to one.
+fn col_width_for(app: &App, file: &FileEntry, width: usize) -> usize {
     let gutter_w = gutter_width(file);
-    match view {
+    let margin = if app.decisions.is_empty() {
+        0
+    } else {
+        MARGIN_WIDTH
+    };
+    let width = width.saturating_sub(margin);
+    match app.view {
         ViewMode::Split => side::column_width(width, gutter_w),
         ViewMode::Inline => inline::text_width(width, gutter_w),
     }
@@ -250,7 +270,7 @@ pub fn max_scroll(app: &App, width: usize, height: usize) -> usize {
     let Some(file) = app.current_file() else {
         return 0;
     };
-    let heights = unit_heights(file, app.view, col_width_for(file, app.view, width));
+    let heights = unit_heights(file, app.view, col_width_for(app, file, width));
     // Include tail units until one more would overflow the viewport; the last
     // unit is always included so something stays on screen even if it is taller
     // than the viewport on its own.
@@ -276,7 +296,7 @@ pub fn scroll_down(app: &App, width: usize, from: usize, lines: usize) -> usize 
     let Some(file) = app.current_file() else {
         return from;
     };
-    let heights = unit_heights(file, app.view, col_width_for(file, app.view, width));
+    let heights = unit_heights(file, app.view, col_width_for(app, file, width));
     let mut u = from.min(heights.len());
     let mut acc = 0;
     while u < heights.len() && acc < lines {
@@ -292,7 +312,7 @@ pub fn scroll_up(app: &App, width: usize, from: usize, lines: usize) -> usize {
     let Some(file) = app.current_file() else {
         return from;
     };
-    let heights = unit_heights(file, app.view, col_width_for(file, app.view, width));
+    let heights = unit_heights(file, app.view, col_width_for(app, file, width));
     let mut u = from.min(heights.len());
     let mut acc = 0;
     while u > 0 && acc < lines {
@@ -530,6 +550,20 @@ mod tests {
     }
 
     #[test]
+    fn inline_stops_before_a_change_that_starts_below_the_viewport() {
+        let rows = vec![
+            DiffRow::context(1, 1, "c0"),
+            DiffRow::context(2, 2, "c1"),
+            DiffRow::added(3, "a0"),
+        ];
+        let mut app = file_with(rows);
+        app.view = ViewMode::Inline;
+        let t: Vec<String> = lines(&app, 120, 2).iter().map(line_text).collect();
+        assert_eq!(t.len(), 2);
+        assert!(t[1].contains("c1"));
+    }
+
+    #[test]
     fn inline_stops_at_height_when_a_later_run_would_overflow() {
         let h0 = Hunk::new(
             1,
@@ -663,5 +697,35 @@ mod tests {
             .collect();
         assert!(text.contains("left old"));
         assert!(text.contains("right new"));
+    }
+
+    #[test]
+    fn block_comment_lines_are_coloured_as_comments_in_both_views() {
+        // The opener is scrolled off the top; its comment still shows as one,
+        // and the code after it does not.
+        let rows = vec![
+            DiffRow::added(1, "/**"),
+            DiffRow::added(2, " * import the vendor's class"),
+            DiffRow::added(3, " */"),
+            DiffRow::added(4, "const x = 1;"),
+        ];
+        let mut app = App::new(vec![FileEntry::new(
+            "f.ts",
+            FileStatus::Untracked,
+            vec![Hunk::new(0, 1, rows, "")],
+        )]);
+        app.scroll = 1;
+        for view in [ViewMode::Split, ViewMode::Inline] {
+            app.view = view;
+            let out = lines(&app, 120, 3);
+            let is_comment = |line: &Line, text: &str| {
+                line.spans.iter().any(|s| {
+                    s.content.contains(text) && s.style.fg == Some(app.palette.comment_on_band)
+                })
+            };
+            assert!(is_comment(&out[0], " * import the vendor's class"));
+            assert!(is_comment(&out[1], " */"));
+            assert!(!is_comment(&out[2], "const"));
+        }
     }
 }

@@ -3,12 +3,15 @@
 
 mod body;
 mod cell;
+mod comments;
+mod decisions;
 mod highlight;
 mod inline;
 mod overlay;
 mod side;
 
 pub use body::{max_scroll, scroll_down, scroll_up};
+pub use decisions::max_scroll as max_decision_scroll;
 pub use highlight::Highlighter;
 
 use ratatui::layout::{Constraint, Layout, Rect};
@@ -18,17 +21,31 @@ use ratatui::Frame;
 
 use crate::model::{App, FileStatus, Mode, ViewPref};
 
+/// Rows around the body: the header, the footer, and, when there is a decision
+/// log, the strip that says what was decided on the focused hunk.
+pub fn chrome_height(app: &App) -> u16 {
+    2 + strip_height(app)
+}
+
+fn strip_height(app: &App) -> u16 {
+    u16::from(!app.decisions.is_empty())
+}
+
 /// Draw a full frame: header, body, footer, and any active modal overlay.
 pub fn render(frame: &mut Frame, app: &App, highlighter: &Highlighter) {
     let chunks = Layout::vertical([
         Constraint::Length(1),
         Constraint::Min(0),
+        Constraint::Length(strip_height(app)),
         Constraint::Length(1),
     ])
     .split(frame.area());
     draw_header(frame, chunks[0], app);
     body::draw_body(frame, chunks[1], app, highlighter);
-    draw_footer(frame, chunks[2], app);
+    if !app.decisions.is_empty() {
+        decisions::draw_strip(frame, chunks[2], app);
+    }
+    draw_footer(frame, chunks[3], app);
 
     match app.mode {
         Mode::Help => overlay::draw_help(frame, &app.palette),
@@ -38,6 +55,7 @@ pub fn render(frame: &mut Frame, app: &App, highlighter: &Highlighter) {
                 .map_or(FileStatus::Modified, |f| f.status);
             overlay::draw_confirm(frame, action, status, &app.palette);
         }
+        Mode::Decisions => decisions::draw_panel(frame, chunks[1].union(chunks[2]), app),
         Mode::Review => {}
     }
 }
@@ -79,12 +97,26 @@ fn draw_footer(frame: &mut Frame, area: Rect, app: &App) {
                 .add_modifier(Modifier::BOLD),
         ),
         None => (
-            " j/k scroll · J/K hunk · h/l file · y stage · n skip · i/I ignore · dd discard · u undo · ? help · q quit"
-                .to_string(),
+            key_hint(app).to_string(),
             Style::default().fg(app.palette.gutter),
         ),
     };
     frame.render_widget(Paragraph::new(text).style(style), area);
+}
+
+/// The standing key hint: the keys that decide something depend on the file.
+fn key_hint(app: &App) -> &'static str {
+    if app.mode == Mode::Decisions {
+        return decisions::HINT;
+    }
+    match app.current_file().map(|file| file.status) {
+        Some(FileStatus::Conflicted) => {
+            " 1 ours · 2 theirs · 3 both · n skip · u undo · j/k scroll · J/K hunk · h/l file · ? help · q quit"
+        }
+        _ => {
+            " j/k scroll · J/K hunk · h/l file · y stage · n skip · i/I ignore · dd discard · u undo · ? help · q quit"
+        }
+    }
 }
 
 fn status_label(status: FileStatus) -> &'static str {
@@ -92,6 +124,7 @@ fn status_label(status: FileStatus) -> &'static str {
         FileStatus::Modified => "modified",
         FileStatus::Untracked => "untracked",
         FileStatus::Deleted => "deleted",
+        FileStatus::Conflicted => "conflicted",
     }
 }
 
@@ -197,5 +230,14 @@ mod tests {
         assert_eq!(status_label(FileStatus::Modified), "modified");
         assert_eq!(status_label(FileStatus::Untracked), "untracked");
         assert_eq!(status_label(FileStatus::Deleted), "deleted");
+        assert_eq!(status_label(FileStatus::Conflicted), "conflicted");
+    }
+
+    #[test]
+    fn footer_offers_the_conflict_keys_in_a_conflicted_file() {
+        let mut app = modified_app();
+        assert!(!buffer_text(&app, 120, 6).contains("1 ours"));
+        app.files[0].status = FileStatus::Conflicted;
+        assert!(buffer_text(&app, 120, 6).contains("1 ours · 2 theirs · 3 both"));
     }
 }

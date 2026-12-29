@@ -80,6 +80,58 @@ impl Scratch {
             .expect("commit");
     }
 
+    /// Merge two branches that each changed `rel` away from `base`, leaving the
+    /// repository mid-merge. `None` means the file does not exist on that side.
+    pub fn conflict(
+        &self,
+        rel: &str,
+        base: Option<&str>,
+        ours: Option<&str>,
+        theirs: Option<&str>,
+    ) {
+        let set = |content: Option<&str>| match content {
+            Some(text) => self.write(rel, text),
+            None if self.exists(rel) => self.remove(rel),
+            None => {}
+        };
+        let head = || self.repo.head().unwrap().peel_to_commit().unwrap();
+        self.write("other.txt", "other\n");
+        set(base);
+        self.commit_all("base");
+        let base_commit = head();
+        set(theirs);
+        self.write("theirs.txt", "theirs\n");
+        self.commit_all("theirs");
+        let their_commit = head();
+        self.repo.branch("feature", &their_commit, true).unwrap();
+        self.repo
+            .reset(base_commit.as_object(), git2::ResetType::Hard, None)
+            .unwrap();
+        set(ours);
+        self.write("ours.txt", "ours\n");
+        self.commit_all("ours");
+
+        let branch = self.repo.find_reference("refs/heads/feature").unwrap();
+        let annotated = self.repo.reference_to_annotated_commit(&branch).unwrap();
+        let mut checkout = git2::build::CheckoutBuilder::new();
+        checkout
+            .safe()
+            .allow_conflicts(true)
+            .conflict_style_merge(true);
+        self.repo
+            .merge(&[&annotated], None, Some(&mut checkout))
+            .unwrap();
+        assert!(self.conflicted(rel), "the merge should conflict");
+    }
+
+    /// Whether the on-disk index still holds a conflict for a path.
+    pub fn conflicted(&self, rel: &str) -> bool {
+        let mut index = self.repo.index().expect("index");
+        index.read(true).expect("reload index");
+        let conflicted = index.conflict_get(Path::new(rel)).is_ok();
+        conflicted
+    }
+
     /// Read a working-tree file, or `None` if it is absent.
     pub fn worktree(&self, rel: &str) -> Option<String> {
         fs::read_to_string(self.abs(rel)).ok()

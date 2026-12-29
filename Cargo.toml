@@ -1,6 +1,6 @@
 [package]
 name = "hawkshaw"
-version = "0.1.1"
+version = "0.2.0"
 edition = "2021"
 description = "Focused, fullscreen, side-by-side git review tool for reviewing unstaged changes hunk by hunk"
 license = "MIT"
@@ -29,6 +29,7 @@ two-face = { version = "0.5", default-features = false, features = ["syntect-fan
 similar = "2.6"
 anyhow = "1"
 serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
 toml = "0.8"
 dirs = "5"
 
