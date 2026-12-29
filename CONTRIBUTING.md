@@ -77,6 +77,7 @@ library (`src/lib.rs`). That split exists to serve the coverage gate.
 | `src/theme.rs` | The three palettes |
 | `src/config.rs` | TOML config parsing and validation |
 | `src/decisions.rs` | Reading the decision log and finding its places |
+| `src/lint.rs` | `decision-file lint`, the strict check of that log |
 | `src/undo.rs` | The undo stack behind `u` |
 | `src/clip.rs` | OSC 52 clipboard writes |
 

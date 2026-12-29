@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use serde::Deserialize;
 
 use crate::config::Config;
-use crate::decisions::{Class, Decision, Log, Place};
+use crate::decisions::{self, Class, Decision, Log, Place};
 use crate::git::Resolution;
 use crate::theme::{self, Palette, Theme};
 
@@ -531,6 +531,8 @@ pub struct App {
     pub flash: Option<String>,
     /// The decision log in review order, most serious class first.
     pub decisions: Vec<Decision>,
+    /// Where the log is read from, relative to the repository root.
+    pub decisions_path: PathBuf,
     pub decision_view: DecisionView,
 }
 
@@ -556,6 +558,7 @@ impl App {
             pending_copy: None,
             flash: None,
             decisions: Vec::new(),
+            decisions_path: decisions::DEFAULT_PATH.into(),
             decision_view: DecisionView::default(),
         }
     }
@@ -566,6 +569,7 @@ impl App {
         self.view_pref = config.view;
         self.theme = config.theme;
         self.palette = config.theme.palette();
+        self.decisions_path.clone_from(&config.decisions);
         if config.powerline {
             self.palette.bookmark_tip = theme::POWERLINE_TIP;
         }
@@ -580,6 +584,7 @@ impl App {
         self.view_pref = prev.view_pref;
         self.theme = prev.theme;
         self.palette = prev.palette;
+        self.decisions_path = prev.decisions_path;
         self.goto_file(prev.cur_file);
     }
 
@@ -612,6 +617,34 @@ impl App {
             .enumerate()
             .filter(move |(_, d)| d.places.iter().any(|p| p.hunks.contains(&here)))
             .map(|(i, _)| i)
+    }
+
+    /// The decisions this review dealt with: the code of each is staged, resolved
+    /// or discarded. Skipped code is still to be reviewed. Once nothing is left,
+    /// that goes for the decisions no hunk shows as well.
+    pub fn reviewed_decisions(&self) -> Vec<Decision> {
+        let settled = |hunk: &Hunk| !matches!(hunk.verdict, Verdict::Pending | Verdict::Skipped);
+        let all = self.files.iter().flat_map(|f| &f.hunks).all(settled);
+        let dealt_with = |d: &&Decision| {
+            let mut hunks = d.places.iter().flat_map(|p| &p.hunks).peekable();
+            all || hunks.peek().is_some() && hunks.all(|&(f, h)| settled(&self.files[f].hunks[h]))
+        };
+        self.decisions.iter().filter(dealt_with).cloned().collect()
+    }
+
+    /// Take out the decisions an earlier review dealt with, and return them. One
+    /// whose code is among the changes again stays.
+    pub fn clear_reviewed(&mut self) -> Vec<Decision> {
+        let files = &self.files;
+        let changed = |p: &Place| {
+            let mut rows = p.hunks.iter().flat_map(|&(f, h)| &files[f].hunks[h].rows);
+            rows.any(|r| r.kind != RowKind::Context && r.new_lineno.is_some_and(|n| p.covers(n)))
+        };
+        let (cleared, kept) = std::mem::take(&mut self.decisions)
+            .into_iter()
+            .partition(|d| d.reviewed && !d.places.iter().any(changed));
+        self.decisions = kept;
+        cleared
     }
 
     /// The margins of a hunk of the current file, for each row as
@@ -1206,11 +1239,16 @@ mod tests {
         app.apply_config(&Config {
             theme: Theme::Noir,
             view: ViewPref::Inline,
-            powerline: false,
+            decisions: "docs/log.json".into(),
+            ..Config::default()
         });
         assert_eq!(app.view_pref, ViewPref::Inline);
         assert_eq!(app.theme, Theme::Noir);
         assert_eq!(app.palette, Palette::noir());
+        assert_eq!(app.decisions_path, Path::new("docs/log.json"));
+        // It outlives a refresh.
+        app.reload(vec![sample_file()]);
+        assert_eq!(app.decisions_path, Path::new("docs/log.json"));
 
         // A Powerline font changes the bookmark and nothing else.
         app.apply_config(&Config {
@@ -1346,6 +1384,7 @@ mod tests {
             class,
             problem: String::new(),
             reasoning: String::new(),
+            reviewed: false,
             places: places
                 .iter()
                 .map(|&(line, lines)| Place {

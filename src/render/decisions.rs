@@ -273,6 +273,7 @@ mod tests {
             class,
             problem: "the problem".to_string(),
             reasoning: "the reasoning".to_string(),
+            reviewed: false,
             places,
         }
     }

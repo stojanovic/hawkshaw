@@ -3,6 +3,7 @@
 mod support;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use hawkshaw::decisions::{mark_reviewed, remove};
 use hawkshaw::event::dispatch;
 use hawkshaw::git::{Repo, VerdictApply};
 use hawkshaw::model::{App, Mode, ViewMode};
@@ -38,7 +39,7 @@ fn setup() -> (Scratch, Repo, App) {
 
 fn open(repo: &Repo) -> App {
     let mut app = App::new(repo.snapshot().unwrap());
-    app.set_decisions(repo.decisions());
+    app.set_decisions(repo.decisions(&app.decisions_path));
     app
 }
 
@@ -148,4 +149,45 @@ fn a_range_is_shown_along_all_its_lines() {
         // The removed line 2, lines 2 to 5, and 17 and 18.
         assert_eq!(bars, 7, "{lines:#?}");
     }
+}
+
+#[test]
+fn reviewed_decisions_are_cleared_by_the_next_review() {
+    let (s, repo, mut app) = setup();
+    let path = app.decisions_path.clone();
+    let ids =
+        |app: &App| -> Vec<String> { app.decisions.iter().map(|d| d.id.to_string()).collect() };
+    let finish = |app: &App| mark_reviewed(s.path(), &path, &app.reviewed_decisions()).unwrap();
+
+    // The answer has code in both files, so staging one is not enough for it. The
+    // repair is on no hunk, so it waits until nothing is left.
+    app.goto_file(1);
+    press(&mut app, &repo, KeyCode::Char('y'));
+    app.goto_file(0);
+    press(&mut app, &repo, KeyCode::Char('n'));
+    let reviewed = app.reviewed_decisions();
+    assert_eq!(reviewed.len(), 1);
+    assert_eq!(reviewed[0].id.to_string(), "D-1");
+    finish(&app);
+
+    // The next review starts without it, and settles the rest.
+    let mut app = open(&repo);
+    remove(s.path(), &path, &app.clear_reviewed()).unwrap();
+    assert_eq!(ids(&app), ["D-2", "D-3"]);
+    press(&mut app, &repo, KeyCode::Char('Y'));
+    assert_eq!(app.reviewed_decisions().len(), 2);
+    finish(&app);
+
+    // Unstaged again, the answer's code is back, and so is the answer.
+    let index = git2::Repository::open(s.path()).unwrap();
+    let head = index
+        .head()
+        .unwrap()
+        .peel(git2::ObjectType::Commit)
+        .unwrap();
+    index.reset_default(Some(&head), ["a.txt"]).unwrap();
+    let mut app = open(&repo);
+    remove(s.path(), &path, &app.clear_reviewed()).unwrap();
+    assert_eq!(ids(&app), ["D-2"]);
+    assert_eq!(ids(&open(&repo)), ["D-2"]);
 }

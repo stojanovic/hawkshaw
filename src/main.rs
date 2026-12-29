@@ -7,7 +7,9 @@
 
 use std::io;
 use std::io::IsTerminal;
+use std::path::Path;
 
+use anyhow::Context;
 use crossterm::event::{self, Event};
 use crossterm::execute;
 use crossterm::terminal::{
@@ -17,7 +19,9 @@ use ratatui::backend::CrosstermBackend;
 use ratatui::Terminal;
 
 use hawkshaw::app_loop::{completion_message, run, summary_line, EventSource};
+use hawkshaw::decisions;
 use hawkshaw::git::{Repo, VerdictApply};
+use hawkshaw::lint::{lint, Outcome};
 use hawkshaw::model::App;
 use hawkshaw::terminal::{TerminalControl, TerminalGuard};
 
@@ -175,6 +179,9 @@ fn help() -> String {
 // continuation would swallow the leading indent of the first line.
 const COMMANDS: &str = "  hawkshaw                  review the current repository's working tree
   hawkshaw --config <path>  read config from <path>
+  hawkshaw decision-file lint
+                            check the decision log; exits with 2 if it is
+                            not valid
   hawkshaw --help           show this help
   hawkshaw --version        show the version
 ";
@@ -183,6 +190,10 @@ const CONFIGURATION: &str = "  ~/.hawkshaw/config.toml, or wherever --config poi
 
   theme = \"default\"         default | minimal | noir
   view  = \"auto\"            auto | split | inline
+  powerline = false         true if the font has the Powerline symbols
+  decisions = \".hawkshaw/decisions-log.json\"
+                            the decision log, from the repository root
+  clear_reviewed = false    true to clear reviewed decisions out of it
 ";
 
 /// Columns reserved for the bold group label at the left of the KEYS body.
@@ -228,6 +239,22 @@ The view follows the terminal width: split at 120 columns or wider,
 inline below that.
 ";
 
+/// Problems go to stderr with exit code 2: what hooks in Claude Code and Codex
+/// need to hand them to the agent.
+fn lint_decisions(repo: &Repo, path: &Path) -> anyhow::Result<()> {
+    let root = repo
+        .root()
+        .context("a bare repository has no decision log")?;
+    let outcome = lint(root, path);
+    let report = outcome.report(path);
+    if matches!(outcome, Outcome::Problems(_)) {
+        eprintln!("{report}");
+        std::process::exit(2);
+    }
+    println!("{report}");
+    Ok(())
+}
+
 fn main() -> anyhow::Result<()> {
     let argv: Vec<String> = std::env::args().skip(1).collect();
     let args = hawkshaw::config::parse_args(&argv)?;
@@ -246,14 +273,25 @@ fn main() -> anyhow::Result<()> {
     let config = hawkshaw::config::load(args.config_path.as_deref())?;
 
     let repo = Repo::open(".")?;
+    if args.lint {
+        return lint_decisions(&repo, &config.decisions);
+    }
     let files = repo.snapshot()?;
-    if files.is_empty() {
+    let clean = files.is_empty();
+    let mut app = App::new(files);
+    app.apply_config(&config);
+    app.set_decisions(repo.decisions(&config.decisions));
+    let log = repo.root().filter(|_| config.clear_reviewed);
+    if let Some(root) = log {
+        let cleared = app.clear_reviewed();
+        if let Err(error) = decisions::remove(root, &config.decisions, &cleared) {
+            app.flash = Some(format!("could not clear reviewed decisions: {error}"));
+        }
+    }
+    if clean {
         println!("nothing to review - working tree clean");
         return Ok(());
     }
-    let mut app = App::new(files);
-    app.apply_config(&config);
-    app.set_decisions(repo.decisions());
 
     let mut guard = TerminalGuard::enter(CrosstermControl)?;
     let mut terminal = Terminal::new(CrosstermBackend::new(io::stdout()))?;
@@ -271,5 +309,14 @@ fn main() -> anyhow::Result<()> {
         "{}",
         completion_message(&app).unwrap_or_else(|| summary_line(&app))
     );
+    if let Some(root) = log {
+        let reviewed = app.reviewed_decisions();
+        decisions::mark_reviewed(root, &config.decisions, &reviewed)
+            .context("could not mark decisions as reviewed")?;
+        if !reviewed.is_empty() {
+            let count = reviewed.len();
+            println!("decisions reviewed: {count} (the next review clears them)");
+        }
+    }
     Ok(())
 }

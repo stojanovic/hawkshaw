@@ -173,7 +173,8 @@ matter most come first: **answer**, **migrate**, **repair**, **undo**.
   `w` or `Esc` to close.
 
 hawkshaw reads the log from `.hawkshaw/decisions-log.json` in the repository
-root, at launch and again on `r`. Add `.hawkshaw/` to your `.gitignore`.
+root, or from wherever [`decisions`](#configuration) says, at launch and again on
+`r`. Add `.hawkshaw/` to your `.gitignore`.
 
 ```json
 {
@@ -201,6 +202,103 @@ Unknown fields are ignored. A class hawkshaw does not know is ranked between
 migrate and repair, since Decision4 never treats an unclassified change as an
 undo. A missing file changes nothing, and a broken one or an unknown `version`
 only gives a notice.
+
+### Clearing reviewed decisions
+
+hawkshaw leaves the log alone unless you set `clear_reviewed = true` in the
+[configuration](#configuration). Then it clears the log in two steps:
+
+1. When a review ends, each decision whose code you staged, resolved or discarded
+   gets `"reviewed": true` in the log. One with skipped or pending code does not.
+   Once nothing is left to review, all decisions are marked, those outside the diff
+   included.
+2. The next time hawkshaw starts, it removes the marked decisions, except one whose
+   code is among the changes again, such as after you unstaged it.
+
+### Checking the log
+
+```sh
+hawkshaw decision-file lint
+```
+
+The review forgives a flawed log; the linter does not. It checks every field, that
+ids are unique, and that each place can still be found, and it lists all problems
+at once:
+
+```
+.hawkshaw/decisions-log.json: not valid
+  - decisions[0] (D-12): class must be answer, migrate, repair or undo
+  - decisions[0] (D-12).places[0]: no line of src/erase.ts reads "await erase();"
+```
+
+It exits with 0 when the log is valid or not there, and with 2 when it is not
+valid. Exit code 2 is how a hook hands its message to the agent, in Claude Code and
+in Codex, so the agent that writes the log can fix it right away.
+
+**Claude Code.** Add this to `.claude/settings.json`:
+
+```json
+{
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write|Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "if": "Edit(**/.hawkshaw/decisions-log.json)",
+            "command": "hawkshaw decision-file lint"
+          },
+          {
+            "type": "command",
+            "if": "Write(**/.hawkshaw/decisions-log.json)",
+            "command": "hawkshaw decision-file lint"
+          },
+          {
+            "type": "command",
+            "if": "Bash(pnpm decision *)",
+            "command": "hawkshaw decision-file lint"
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+The last entry is for a command of your own that writes the log, here
+`pnpm decision add`. Change it to yours, or leave it out: `Edit` and `Write` do not
+see what a shell command writes.
+
+**Codex.** Add this to `.codex/hooks.json`, then run `/hooks` in Codex to review and
+trust it, since Codex skips a hook until you do:
+
+```json
+{
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write|Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "if grep -E 'decisions-log|pnpm decision' >/dev/null; then hawkshaw decision-file lint; fi",
+            "statusMessage": "Checking the decision log"
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+Codex picks hooks by tool only, so `grep` looks for the log, or your command, in the
+description of the tool call that the hook gets on its standard input.
+
+If you moved the log with `decisions`, change the file name in the hooks as well.
+`hawkshaw` must be on the `PATH` of the agent. See the hook documentation of
+[Claude Code](https://code.claude.com/docs/en/hooks) and
+[Codex](https://developers.openai.com/codex/hooks).
 
 ## Presentation
 
@@ -237,13 +335,15 @@ hawkshaw --config ./review.toml
 hawkshaw --config=./review.toml
 ```
 
-The file takes three optional keys:
+The file takes five optional keys:
 
 | Key | Values | Default | Meaning |
 |-----|--------|---------|---------|
 | `theme` | `default`, `minimal`, `noir` | `default` | colour scheme |
 | `view` | `auto`, `split`, `inline` | `auto` | diff layout |
 | `powerline` | `true`, `false` | `false` | draw [decision](#decisions) bookmarks as solid arrows |
+| `decisions` | a path | `.hawkshaw/decisions-log.json` | where the [decision log](#decisions) is |
+| `clear_reviewed` | `true`, `false` | `false` | clear [reviewed decisions](#clearing-reviewed-decisions) out of the log |
 
 **`theme`** picks the palette. `default` is a dark, syntax-friendly scheme with
 green and red backgrounds on the focused changed lines. `minimal` is
@@ -262,6 +362,9 @@ runtime, from `auto` to `split` to `inline`.
 **`powerline`** fills in the point of a bookmark, so that it is one solid arrow.
 It needs a terminal or font with the Powerline symbols; without them the point
 shows as an empty box.
+
+**`decisions`** is taken from the root of the repository under review, unless it is
+an absolute path. **`clear_reviewed`** lets hawkshaw write to that file.
 
 Every key is optional. An omitted key falls back to its default, and a missing
 config file is fine, since the defaults apply throughout. An invalid config, an

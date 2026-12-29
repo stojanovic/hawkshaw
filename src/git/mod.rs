@@ -32,6 +32,11 @@ impl Repo {
         Repo::open_ext(path, &[])
     }
 
+    /// The directory that holds the working tree, unless the repository is bare.
+    pub fn root(&self) -> Option<&Path> {
+        self.inner.workdir()
+    }
+
     /// [`Repo::open`], but the upward search never enters `ceiling` or any
     /// directory above it (git's `GIT_CEILING_DIRECTORIES`). Lets a test say
     /// "not a repository" without depending on where its temp dir lives.
@@ -145,8 +150,8 @@ pub trait VerdictApply {
     fn resolve(&self, _file: &FileEntry, _hunk_idx: usize, _choice: Choice) -> Result<Resolution> {
         bail!("resolving conflicts is not supported by this verdict sink")
     }
-    /// Read the decision log. Most sinks have none.
-    fn decisions(&self) -> Log {
+    /// Read the decision log at `path`. Most sinks have none.
+    fn decisions(&self, _path: &Path) -> Log {
         Log::default()
     }
     /// Reverse a previous `resolve` (for undo).
@@ -177,10 +182,9 @@ impl VerdictApply for Repo {
     fn resolve(&self, file: &FileEntry, hunk_idx: usize, choice: Choice) -> Result<Resolution> {
         conflict::resolve(&self.inner, file, hunk_idx, choice)
     }
-    fn decisions(&self) -> Log {
-        self.inner
-            .workdir()
-            .map(decisions::load)
+    fn decisions(&self, path: &Path) -> Log {
+        self.root()
+            .map(|root| decisions::load(root, path))
             .unwrap_or_default()
     }
     fn unresolve(&self, file: &FileEntry, resolution: &Resolution) -> Result<()> {
@@ -227,7 +231,7 @@ mod tests {
             err.to_string().contains("not supported"),
             "unexpected message: {err}"
         );
-        assert_eq!(sink.decisions(), Log::default());
+        assert_eq!(sink.decisions(Path::new("")), Log::default());
         // Likewise for conflicts.
         let err = sink.resolve(&file, 0, Choice::Ours).unwrap_err();
         assert!(err.to_string().contains("not supported"));

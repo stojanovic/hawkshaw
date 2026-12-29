@@ -21,6 +21,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Decision4 class, with a bar along the rest when a decision covers several. A
   strip names the decision on the current hunk, and `w` opens them all, ordered
   answer, migrate, repair, undo.
+- `hawkshaw decision-file lint` checks the decision log and exits with 2 when it is
+  not valid, ready for a Claude Code or Codex hook. The `decisions` setting says
+  where the log is.
+- With `clear_reviewed = true`, decisions are marked as reviewed in the log when
+  their code is dealt with, and the next review clears them out.
 
 ### Fixed
 

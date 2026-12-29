@@ -13,6 +13,7 @@ pub mod decisions;
 pub mod diff;
 pub mod event;
 pub mod git;
+pub mod lint;
 pub mod model;
 pub mod render;
 pub mod terminal;

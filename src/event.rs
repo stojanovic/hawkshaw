@@ -190,7 +190,7 @@ fn review(
         // --- why: the decisions behind the change ---
         KeyCode::Char('w') => {
             if app.decisions.is_empty() {
-                app.flash = Some(format!("no decisions in {}", crate::decisions::PATH));
+                app.flash = Some(format!("no decisions in {}", app.decisions_path.display()));
             } else {
                 app.open_decisions();
             }
@@ -256,7 +256,7 @@ fn copy_current_hunk(app: &mut App) {
 /// reset (they refer to the old snapshot); the file position is kept if valid.
 fn refresh(app: &mut App, apply: &dyn VerdictApply) -> Result<()> {
     app.reload(apply.resnapshot()?);
-    app.set_decisions(apply.decisions());
+    app.set_decisions(apply.decisions(&app.decisions_path));
     Ok(())
 }
 
@@ -279,7 +279,7 @@ fn ignore_current(app: &mut App, apply: &dyn VerdictApply, directory: bool) -> R
     }
     let files = apply.ignore(file, directory)?;
     app.reload(files);
-    app.set_decisions(apply.decisions());
+    app.set_decisions(apply.decisions(&app.decisions_path));
     Ok(())
 }
 
@@ -1265,6 +1265,7 @@ mod tests {
             class,
             problem: "word ".repeat(2000),
             reasoning: String::new(),
+            reviewed: false,
             places,
         };
         app.set_decisions(Log {
