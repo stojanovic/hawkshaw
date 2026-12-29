@@ -1256,7 +1256,8 @@ mod tests {
             line,
             text: "x".to_string(),
             found: Some(line),
-            hunk: None,
+            lines: 1,
+            hunks: Vec::new(),
         };
         let decision = |class, places| Decision {
             id: Id::Number(1),

@@ -141,7 +141,7 @@ fn list_line(decision: &Decision, here: bool, selected: bool, app: &App) -> Line
     }
     // The cursor bar, as in the diff: this decision is on the focused hunk.
     let bar = Span::styled(if here { "▌" } else { " " }, palette.cursor);
-    let note = if decision.places.iter().any(|p| p.hunk.is_some()) {
+    let note = if decision.places.iter().any(|p| !p.hunks.is_empty()) {
         ""
     } else if decision.places.iter().any(|p| p.found.is_some()) {
         "  (outside the diff)"
@@ -200,11 +200,18 @@ fn details(app: &App, width: usize) -> Vec<Line<'static>> {
 
 fn place_text(place: &Place) -> String {
     let Place { file, line, .. } = place;
-    match (place.found, place.hunk) {
-        (Some(now), Some(_)) => format!("{file}:{now}"),
-        (Some(now), None) => format!("{file}:{now}  (outside the diff)"),
-        (None, _) => format!("{file}:{line}  (stale: the line is gone)"),
+    let Some(range) = place.range() else {
+        return format!("{file}:{line}  (stale: the line is gone)");
+    };
+    let (first, last) = range.into_inner();
+    let mut text = format!("{file}:{first}");
+    if last > first {
+        text.push_str(&format!("-{last}"));
     }
+    if place.hunks.is_empty() {
+        text.push_str("  (outside the diff)");
+    }
+    text
 }
 
 /// Wrap plain text at spaces, breaking only words longer than a whole line.
@@ -254,7 +261,8 @@ mod tests {
             line,
             text: format!("text {line}"),
             found,
-            hunk: None,
+            lines: 1,
+            hunks: Vec::new(),
         }
     }
 
@@ -354,6 +362,10 @@ mod tests {
             app.decision_view.selected = selected;
             assert!(screen(&app, 100, 40).join("\n").contains(part));
         }
+        // A range names its last line too.
+        app.decision_view.selected = 0;
+        app.decisions[0].places[0].lines = 2;
+        assert!(screen(&app, 100, 40).join("\n").contains("f.rs:1-2 "));
         // Nothing to say about places that do not exist.
         app.decision_view.selected = 4;
         assert!(!screen(&app, 100, 40).join("\n").contains("Places"));
@@ -391,7 +403,7 @@ mod tests {
     }
 
     #[test]
-    fn a_bookmark_marks_only_the_first_line_of_a_wrapped_row() {
+    fn a_bookmark_runs_on_along_a_wrapped_row() {
         let long = "x".repeat(60);
         let hunk = Hunk::new(1, 1, vec![DiffRow::added(1, &long)], "");
         let mut app = App::new(vec![FileEntry::new(
@@ -409,7 +421,7 @@ mod tests {
             app.view = view;
             let lines = screen(&app, 50, 12);
             assert!(lines[1].starts_with(" R ▶▌"), "{}", lines[1]);
-            assert!(lines[2].starts_with("      ") && lines[2].contains('x'));
+            assert!(lines[2].starts_with("▌     ") && lines[2].contains('x'));
             // The margin came out of the text's width: nothing is cut off.
             let shown: usize = lines.iter().map(|l| l.matches('x').count()).sum();
             assert_eq!(shown, 60);

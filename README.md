@@ -165,6 +165,8 @@ matter most come first: **answer**, **migrate**, **repair**, **undo**.
 - A line with a decision has a bookmark at the far left, an arrow with the letter
   of its class (`A`, `M`, `R`, `U`). The brighter it is, the more it matters:
   shades of magenta, and grey for undo. The `noir` theme uses greys throughout.
+- When a decision covers several lines, a bar runs from its bookmark down along the
+  rest. Where decisions overlap, each line shows the most serious one.
 - The strip above the footer names the most serious decision on the current hunk.
 - `w` opens the panel: every decision, with its problem, reasoning, and places.
   Move with `j`/`k`, pick a place with `h`/`l`, press `Enter` to go to it, and
@@ -184,7 +186,7 @@ root, at launch and again on `r`. Add `.hawkshaw/` to your `.gitignore`.
       "problem": "One paragraph of plain text.",
       "reasoning": "One paragraph of plain text.",
       "places": [
-        { "file": "src/erase.ts", "line": 24, "text": "await eraseIdentity(person);" }
+        { "file": "src/erase.ts", "line": 24, "text": "await eraseIdentity(person);", "lines": 3 }
       ]
     }
   ]
@@ -192,7 +194,8 @@ root, at launch and again on `r`. Add `.hawkshaw/` to your `.gitignore`.
 ```
 
 A place is found by its `text`, the line without the spaces around it; `line`
-only settles which one is meant when several match. A place whose text is gone is
+only settles which one is meant when several match. `lines` is optional: how many
+lines the place covers from there down, 1 by default. A place whose text is gone is
 listed as stale, and one that no hunk shows is listed as outside the diff.
 Unknown fields are ignored. A class hawkshaw does not know is ranked between
 migrate and repair, since Decision4 never treats an unclassified change as an

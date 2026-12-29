@@ -334,11 +334,16 @@ pub fn gutter(lineno: Option<u32>, gutter_w: usize) -> String {
 pub const MARGIN_WIDTH: usize = 4;
 
 /// The margin beside one visual line. A bookmark is a filled arrow, pointing at
-/// the line, with the letter of its class on it.
+/// the line, with the letter of its class on it. A bar below it runs along the
+/// other lines the decision covers.
 pub fn margin_spans(margin: Margin, palette: &Palette) -> Vec<Span<'static>> {
     match margin {
         Margin::Absent => Vec::new(),
         Margin::Blank => vec![Span::raw(" ".repeat(MARGIN_WIDTH))],
+        Margin::Run(class) => vec![
+            Span::styled("▌", Style::default().fg(class_accent(class, palette).bg)),
+            Span::raw(" ".repeat(MARGIN_WIDTH - 1)),
+        ],
         Margin::Bookmark(class) => {
             vec![
                 Span::styled(format!(" {} ", class.mark()), class_style(class, palette)),

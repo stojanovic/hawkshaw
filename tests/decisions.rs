@@ -130,3 +130,22 @@ fn refresh_reads_the_log_again() {
     assert_eq!(app.mode, Mode::Review);
     assert!(app.flash.as_deref().unwrap().contains("no decisions"));
 }
+
+#[test]
+fn a_range_is_shown_along_all_its_lines() {
+    let (s, repo, _) = setup();
+    let log = r#"{"version":1,"decisions":[{"id":1,"title":"t","class":"migrate",
+        "places":[{"file":"a.txt","line":1,"text":"1","lines":18}]}]}"#;
+    s.write(".hawkshaw/decisions-log.json", log);
+    let mut app = open(&repo);
+    // It reaches into both hunks, and past the change in the first.
+    assert_eq!(app.decisions[0].places[0].hunks, [(0, 0), (0, 1)]);
+    for view in [ViewMode::Split, ViewMode::Inline] {
+        app.view = view;
+        let lines = screen(&app);
+        let bars = lines.iter().filter(|l| l.starts_with("▌   ")).count();
+        assert!(lines[1].starts_with(" M ▶"), "{}", lines[1]);
+        // The removed line 2, lines 2 to 5, and 17 and 18.
+        assert_eq!(bars, 7, "{lines:#?}");
+    }
+}

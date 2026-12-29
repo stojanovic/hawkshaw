@@ -56,7 +56,12 @@ fn context_sub<'a>(fr: &FlatRow<'a>) -> Sub<'a> {
 }
 
 /// The removed (`-`) side of a row — used for `Removed` and `Modified` rows.
-fn removed_sub<'a>(fr: &FlatRow<'a>, on_cursor: bool, palette: &Palette) -> Sub<'a> {
+fn removed_sub<'a>(
+    fr: &FlatRow<'a>,
+    margin: Margin,
+    on_cursor: bool,
+    palette: &Palette,
+) -> Sub<'a> {
     let row = fr.row;
     Sub {
         sign: '-',
@@ -65,7 +70,7 @@ fn removed_sub<'a>(fr: &FlatRow<'a>, on_cursor: bool, palette: &Palette) -> Sub<
         text: row.old_text.as_deref().unwrap_or(""),
         tint: CellTint::removed(on_cursor, palette).in_comment(fr.in_comment.old),
         emphasis: &row.old_spans,
-        margin: fr.margin.blank(),
+        margin,
     }
 }
 
@@ -88,10 +93,10 @@ fn added_sub<'a>(fr: &FlatRow<'a>, on_cursor: bool, palette: &Palette) -> Sub<'a
 fn subs<'a>(fr: &FlatRow<'a>, on_cursor: bool, palette: &Palette) -> Vec<Sub<'a>> {
     match fr.row.kind {
         RowKind::Context => vec![context_sub(fr)],
-        RowKind::Removed => vec![removed_sub(fr, on_cursor, palette)],
+        RowKind::Removed => vec![removed_sub(fr, fr.margin_above, on_cursor, palette)],
         RowKind::Added => vec![added_sub(fr, on_cursor, palette)],
         RowKind::Modified => vec![
-            removed_sub(fr, on_cursor, palette),
+            removed_sub(fr, fr.margin_above, on_cursor, palette),
             added_sub(fr, on_cursor, palette),
         ],
     }
@@ -152,9 +157,11 @@ pub fn run_lines(
     palette: &Palette,
 ) -> Vec<Line<'static>> {
     let mut grouped: Vec<Sub<'_>> = Vec::new();
+    // Every removal goes above the run's first addition.
+    let margin = run.first().map(|fr| fr.margin_above).unwrap_or_default();
     for fr in run {
         if matches!(fr.row.kind, RowKind::Removed | RowKind::Modified) {
-            grouped.push(removed_sub(fr, on_cursor_hunk, palette));
+            grouped.push(removed_sub(fr, margin, on_cursor_hunk, palette));
         }
     }
     for fr in run {
@@ -228,7 +235,7 @@ fn sub_lines(
         let margin = if first {
             sub.margin
         } else {
-            sub.margin.blank()
+            sub.margin.wrapped()
         };
         let mut spans = cell::margin_spans(margin, palette);
         spans.extend([
@@ -269,6 +276,7 @@ mod tests {
                 row,
                 in_comment: Default::default(),
                 margin: Margin::Absent,
+                margin_above: Margin::Absent,
             })
             .collect()
     }
@@ -284,6 +292,7 @@ mod tests {
             row: &hunk.rows[0],
             in_comment: Default::default(),
             margin: Margin::Absent,
+            margin_above: Margin::Absent,
         };
         row_lines(
             &fr,

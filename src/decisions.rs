@@ -7,6 +7,7 @@
 //!
 //! [Decision4]: https://github.com/Habitat-Thinking/decision4
 
+use std::ops::RangeInclusive;
 use std::path::{Component, Path};
 
 use serde::Deserialize;
@@ -118,12 +119,31 @@ pub struct Place {
     pub line: u32,
     /// That line without the spaces around it, which is what finds it again.
     pub text: String,
+    /// How many lines the place covers, from that line down.
+    #[serde(default = "one")]
+    pub lines: u32,
     /// Where the line is now, or `None` when it is gone (the place is stale).
     #[serde(skip)]
     pub found: Option<u32>,
-    /// The file and hunk under review that show the line, if any.
+    /// The hunks under review that show any of its lines, as file and hunk.
     #[serde(skip)]
-    pub hunk: Option<(usize, usize)>,
+    pub hunks: Vec<(usize, usize)>,
+}
+
+fn one() -> u32 {
+    1
+}
+
+impl Place {
+    /// The lines it covers now, unless it is stale.
+    pub fn range(&self) -> Option<RangeInclusive<u32>> {
+        let last = |first: u32| first.saturating_add(self.lines.max(1) - 1);
+        self.found.map(|first| first..=last(first))
+    }
+
+    pub fn covers(&self, line: u32) -> bool {
+        self.range().is_some_and(|range| range.contains(&line))
+    }
 }
 
 /// The decisions in review order, and a notice when the file was unusable.
@@ -251,9 +271,11 @@ mod tests {
     fn unknown_fields_are_ignored() {
         let log = r#"{"version":1,"plan":"x","decisions":[
             {"id":1,"title":"t","class":"repair","owner":"me","places":[
-                {"file":"a","line":1,"text":"x","column":4}]}]}"#;
+                {"file":"a","line":1,"text":"x","column":4},
+                {"file":"a","line":1,"text":"x","lines":3}]}]}"#;
         let log = load(root_with(log).path());
-        assert_eq!(log.decisions[0].places.len(), 1);
+        let lines: Vec<u32> = log.decisions[0].places.iter().map(|p| p.lines).collect();
+        assert_eq!(lines, [1, 3]);
     }
 
     #[test]
@@ -284,7 +306,8 @@ mod tests {
                 line,
                 text: text.to_string(),
                 found: None,
-                hunk: None,
+                lines: 1,
+                hunks: Vec::new(),
             };
             find(dir.path(), &place)
         };
@@ -298,5 +321,26 @@ mod tests {
         // Never outside the repository.
         assert_eq!(at("../a.ts", 1, "x"), None);
         assert_eq!(at(dir.path().join("a.ts").to_str().unwrap(), 1, "x"), None);
+    }
+
+    #[test]
+    fn a_place_covers_its_lines_once_found() {
+        let mut place = Place {
+            file: "a".to_string(),
+            line: 1,
+            text: "x".to_string(),
+            lines: 3,
+            found: Some(5),
+            hunks: Vec::new(),
+        };
+        assert_eq!(place.range(), Some(5..=7));
+        assert!(place.covers(7) && !place.covers(8));
+        // Nonsense from the log is harmless.
+        place.lines = 0;
+        assert_eq!(place.range(), Some(5..=5));
+        place.lines = u32::MAX;
+        assert_eq!(place.range(), Some(5..=u32::MAX));
+        place.found = None;
+        assert!(!place.covers(5));
     }
 }

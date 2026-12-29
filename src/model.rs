@@ -6,12 +6,13 @@
 //! fields to [`App`] (an undo stack in the undo step, a syntax cache in the
 //! highlighting step) but do not reshape these.
 
+use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
 use crate::config::Config;
-use crate::decisions::{Class, Decision, Log};
+use crate::decisions::{Class, Decision, Log, Place};
 use crate::git::Resolution;
 use crate::theme::{self, Palette, Theme};
 
@@ -210,6 +211,9 @@ pub struct FlatRow<'a> {
     pub in_comment: InComment,
     /// What the margin beside this row shows.
     pub margin: Margin,
+    /// The margin beside removed lines shown above this row. They are in no
+    /// range, but one that goes on below them is not to look broken.
+    pub margin_above: Margin,
 }
 
 /// The margin at the far left of the diff, where decisions are bookmarked.
@@ -220,16 +224,18 @@ pub enum Margin {
     Absent,
     /// Nothing was decided about this line.
     Blank,
-    /// The class of the most serious decision about this line.
+    /// The most serious decision about this line starts here.
     Bookmark(Class),
+    /// It started on a line above.
+    Run(Class),
 }
 
 impl Margin {
-    /// The same margin beside a line that carries no bookmark.
-    pub fn blank(self) -> Margin {
+    /// The margin beside the rest of a line too long for one row.
+    pub fn wrapped(self) -> Margin {
         match self {
-            Margin::Absent => Margin::Absent,
-            _ => Margin::Blank,
+            Margin::Bookmark(class) => Margin::Run(class),
+            other => other,
         }
     }
 }
@@ -251,16 +257,23 @@ impl FileEntry {
         }
     }
 
-    /// The hunk and row that show line `line` of the working tree, if any does.
-    pub fn locate(&self, line: u32) -> Option<(usize, usize)> {
-        self.hunks.iter().enumerate().find_map(|(h, hunk)| {
-            let row = hunk.rows.iter().position(|row| {
-                // In a conflict our side is in the working tree too, on the left.
-                row.new_lineno == Some(line)
-                    || self.status == FileStatus::Conflicted && row.old_lineno == Some(line)
-            });
-            row.map(|row| (h, row))
-        })
+    /// The first row of a hunk that shows any of `lines` of the working tree.
+    fn row_showing(&self, hunk: &Hunk, lines: &RangeInclusive<u32>) -> Option<usize> {
+        let within = |lineno: Option<u32>| lineno.is_some_and(|n| lines.contains(&n));
+        // In a conflict our side is in the working tree too, on the left.
+        let ours = self.status == FileStatus::Conflicted;
+        hunk.rows
+            .iter()
+            .position(|row| within(row.new_lineno) || ours && within(row.old_lineno))
+    }
+
+    /// The hunks that show any of `lines`, each with the first row that does.
+    pub fn locate(&self, lines: RangeInclusive<u32>) -> Vec<(usize, usize)> {
+        self.hunks
+            .iter()
+            .enumerate()
+            .filter_map(|(h, hunk)| Some(h).zip(self.row_showing(hunk, &lines)))
+            .collect()
     }
 
     /// The scroll-unit offset of a row's new side, in the given view's units.
@@ -304,6 +317,7 @@ impl FileEntry {
                     row,
                     in_comment: InComment::default(),
                     margin: Margin::Absent,
+                    margin_above: Margin::Absent,
                 });
             }
         }
@@ -580,9 +594,10 @@ impl App {
                 .files
                 .iter()
                 .position(|f| f.path == Path::new(&place.file));
-            place.hunk = file.zip(place.found).and_then(|(file, line)| {
-                self.files[file].locate(line).map(|(hunk, _)| (file, hunk))
-            });
+            if let Some((file, lines)) = file.zip(place.range()) {
+                let hunks = self.files[file].locate(lines);
+                place.hunks = hunks.into_iter().map(|(hunk, _)| (file, hunk)).collect();
+            }
         }
         if log.notice.is_some() {
             self.flash = log.notice;
@@ -591,34 +606,53 @@ impl App {
 
     /// The decisions about the focused hunk, most serious first.
     pub fn decisions_here(&self) -> impl Iterator<Item = usize> + '_ {
-        let here = Some((self.cur_file, self.cur_hunk));
+        let here = (self.cur_file, self.cur_hunk);
         self.decisions
             .iter()
             .enumerate()
-            .filter(move |(_, d)| d.places.iter().any(|p| p.hunk == here))
+            .filter(move |(_, d)| d.places.iter().any(|p| p.hunks.contains(&here)))
             .map(|(i, _)| i)
     }
 
-    /// The margin beside a row of the current file.
-    pub fn margin_at(&self, row: &DiffRow) -> Margin {
+    /// The margins of a hunk of the current file, for each row as
+    /// [`FlatRow::margin`] and [`FlatRow::margin_above`].
+    pub fn margins(&self, hunk: &Hunk) -> Vec<(Margin, Margin)> {
         if self.decisions.is_empty() {
-            return Margin::Absent;
+            return vec![(Margin::Absent, Margin::Absent); hunk.rows.len()];
         }
-        let class = row.new_lineno.and_then(|line| self.class_at(line));
-        class.map_or(Margin::Blank, Margin::Bookmark)
-    }
-
-    /// The most serious class of decision about `line` of the current file.
-    fn class_at(&self, line: u32) -> Option<Class> {
-        // In review order, so the first match is the most serious.
-        self.decisions
+        // In review order, so the most serious come first.
+        let places: Vec<(Class, &Place)> = self
+            .decisions
             .iter()
-            .find(|d| {
-                d.places.iter().any(|p| {
-                    p.found == Some(line) && p.hunk.is_some_and(|(file, _)| file == self.cur_file)
-                })
+            .flat_map(|d| d.places.iter().map(|p| (d.class, p)))
+            .filter(|(_, p)| p.hunks.iter().any(|(file, _)| *file == self.cur_file))
+            .collect();
+        let beside = |line: u32| {
+            let mut covering = places.iter().filter(|(_, p)| p.covers(line)).peekable();
+            let Some((top, _)) = covering.peek().copied() else {
+                return Margin::Blank;
+            };
+            // Of several in one class, one that starts here is worth its arrow.
+            if covering.any(|(class, p)| class == top && p.found == Some(line)) {
+                Margin::Bookmark(*top)
+            } else {
+                Margin::Run(*top)
+            }
+        };
+        let between = |line: u32| {
+            let on = |p: &Place| p.covers(line) && p.covers(line + 1);
+            let top = places.iter().find(|(_, p)| on(p));
+            top.map_or(Margin::Blank, |(class, _)| Margin::Run(*class))
+        };
+        let mut last = hunk.new_start.saturating_sub(1);
+        hunk.rows
+            .iter()
+            .map(|row| {
+                let above = between(last);
+                last = row.new_lineno.unwrap_or(last);
+                (row.new_lineno.map_or(above, beside), above)
             })
-            .map(|d| d.class)
+            .collect()
     }
 
     /// Open the decisions panel, on a decision about the focused hunk if there is
@@ -649,8 +683,8 @@ impl App {
             .get(view.selected)
             .and_then(|d| d.places.get(view.place))
             .and_then(|p| {
-                let (file, _) = p.hunk?;
-                let (hunk, row) = self.files[file].locate(p.found?)?;
+                let (file, _) = *p.hunks.first()?;
+                let (hunk, row) = *self.files[file].locate(p.range()?).first()?;
                 Some((file, hunk, row))
             });
         let Some((file, hunk, row)) = target else {
@@ -1278,10 +1312,78 @@ mod tests {
     fn our_side_of_a_conflict_is_located_by_its_line() {
         let rows = vec![DiffRow::removed(5, "ours"), DiffRow::added(7, "theirs")];
         let mut file = FileEntry::new("f", FileStatus::Conflicted, vec![Hunk::new(4, 4, rows, "")]);
-        assert_eq!(file.locate(5), Some((0, 0)));
-        assert_eq!(file.locate(7), Some((0, 1)));
+        assert_eq!(file.locate(5..=5), [(0, 0)]);
+        assert_eq!(file.locate(6..=9), [(0, 1)]);
         // Elsewhere the old side is not in the working tree at all.
         file.status = FileStatus::Modified;
-        assert_eq!(file.locate(5), None);
+        assert!(file.locate(5..=5).is_empty());
+    }
+
+    #[test]
+    fn margins_show_ranges_and_the_most_serious_class() {
+        use crate::decisions::Id;
+        let rows = vec![
+            DiffRow::context(1, 1, "a"),
+            DiffRow::added(2, "b"),
+            DiffRow::removed(2, "gone"),
+            DiffRow::added(3, "c"),
+            DiffRow::added(4, "d"),
+            DiffRow::added(5, "e"),
+            DiffRow::removed(3, "gone"),
+            DiffRow::added(6, "f"),
+        ];
+        let hunk = Hunk::new(1, 1, rows, "");
+        let mut app = App::new(vec![FileEntry::new(
+            "f",
+            FileStatus::Modified,
+            vec![hunk.clone()],
+        )]);
+        assert_eq!(app.margins(&hunk)[0], (Margin::Absent, Margin::Absent));
+
+        let decision = |class, places: &[(u32, u32)]| Decision {
+            id: Id::Number(1),
+            title: String::new(),
+            class,
+            problem: String::new(),
+            reasoning: String::new(),
+            places: places
+                .iter()
+                .map(|&(line, lines)| Place {
+                    file: "f".to_string(),
+                    line,
+                    text: String::new(),
+                    lines,
+                    found: Some(line),
+                    hunks: Vec::new(),
+                })
+                .collect(),
+        };
+        app.set_decisions(Log {
+            decisions: vec![
+                decision(Class::Answer, &[(4, 1)]),
+                decision(Class::Repair, &[(2, 4)]),
+                decision(Class::Repair, &[(3, 1)]),
+                decision(Class::Undo, &[(5, 1)]),
+            ],
+            notice: None,
+        });
+        let (repair, answer) = (Class::Repair, Class::Answer);
+        let margins: Vec<Margin> = app.margins(&hunk).iter().map(|m| m.0).collect();
+        let expected = [
+            Margin::Blank,
+            Margin::Bookmark(repair),
+            // A removed line inside the range does not break it.
+            Margin::Run(repair),
+            // Another of the same class starts here.
+            Margin::Bookmark(repair),
+            // A more serious one interrupts.
+            Margin::Bookmark(answer),
+            // The undo that starts here ranks below the repair still going on.
+            Margin::Run(repair),
+            // Past the end of the range.
+            Margin::Blank,
+            Margin::Blank,
+        ];
+        assert_eq!(margins, expected);
     }
 }

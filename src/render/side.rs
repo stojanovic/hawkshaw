@@ -93,7 +93,11 @@ pub fn row_lines(
             bar_style = bar_style.bg(bg);
         }
 
-        let margin = if first { fr.margin } else { fr.margin.blank() };
+        let margin = if first {
+            fr.margin
+        } else {
+            fr.margin.wrapped()
+        };
         let mut spans = cell::margin_spans(margin, palette);
         spans.push(Span::styled(cursor.to_string(), bar_style));
         spans.push(Span::styled(old_gutter, old_gutter_style));
@@ -134,7 +138,8 @@ mod tests {
             hunk_idx: 0,
             row: &hunk.rows[0],
             in_comment: Default::default(),
-            margin: crate::model::Margin::Absent,
+            margin: Default::default(),
+            margin_above: Default::default(),
         };
         row_lines(
             &fr,
@@ -359,7 +364,8 @@ mod tests {
             hunk_idx: 0,
             row: &hunk.rows[0],
             in_comment: Default::default(),
-            margin: crate::model::Margin::Absent,
+            margin: Default::default(),
+            margin_above: Default::default(),
         };
         let lines = row_lines(
             &fr,

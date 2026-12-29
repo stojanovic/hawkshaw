@@ -80,11 +80,13 @@ fn visible_lines(
             .rows
             .iter()
             .zip(comments::track(highlighter, ext, hunk))
-            .map(|(row, in_comment)| FlatRow {
+            .zip(app.margins(hunk))
+            .map(|((row, in_comment), (margin, margin_above))| FlatRow {
                 hunk_idx,
                 row,
                 in_comment,
-                margin: app.margin_at(row),
+                margin,
+                margin_above,
             })
             .collect();
         match app.view {
